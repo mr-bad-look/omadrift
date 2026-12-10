@@ -1,0 +1,359 @@
+// node tools/test_drift.cjs
+const assert = require("node:assert")
+const D = require("../Drift.js")
+
+const dzi = `<?xml version="1.0" encoding="UTF-8"?>
+<Image xmlns="http://schemas.microsoft.com/deepzoom/2008"
+  Format="jpg"
+  Overlap="0"
+  TileSize="512"
+  >
+  <Size
+    Height="28406"
+    Width="45680"
+  />
+</Image>`
+
+// Descriptor parsing.
+const info = D.parseDzi(dzi)
+assert.deepStrictEqual(info, { width: 45680, height: 28406, tileSize: 512, format: "jpg" })
+assert.strictEqual(D.parseDzi(dzi.replace('Overlap="0"', 'Overlap="1"')), null, "overlapping tiles are refused")
+assert.strictEqual(D.parseDzi(dzi.replace('Format="jpg"', 'Format="../x"')), null, "a format that could leave the folder")
+assert.strictEqual(D.parseDzi(""), null)
+assert.strictEqual(D.parseDzi("not xml"), null)
+
+// Levels: vips writes 0..16 for this image, 16 being full size.
+assert.strictEqual(D.maxLevel(45680, 28406), 16)
+assert.strictEqual(D.levelFor(info, 1), 16)
+assert.strictEqual(D.levelFor(info, 0.5), 15)
+assert.strictEqual(D.levelFor(info, 0.3), 14, "rounds to the nearest level")
+assert.strictEqual(D.levelFor(info, 4), 16, "never upscales")
+assert.strictEqual(D.levelFor(info, 0), 16, "nonsense falls back to full size")
+assert.strictEqual(D.levelFor(info, 1e-9), 0)
+// Matches the tile counts vips wrote: 90x56, 45x28, 23x14.
+assert.deepStrictEqual(D.levelSize(info, 16), { width: 45680, height: 28406, cols: 90, rows: 56 })
+assert.deepStrictEqual(D.levelSize(info, 15), { width: 22840, height: 14203, cols: 45, rows: 28 })
+assert.deepStrictEqual(D.levelSize(info, 14), { width: 11420, height: 7102, cols: 23, rows: 14 })
+
+// Content rectangles scale to each level, rounding inwards.
+const content = { x: 3232, y: 1792, width: 38304, height: 26240 }
+assert.deepStrictEqual(D.contentAt(info, 16, content), { x: 3232, y: 1792, width: 38304, height: 26240 })
+assert.deepStrictEqual(D.contentAt(info, 15, content), { x: 1616, y: 896, width: 19152, height: 13120 })
+assert.deepStrictEqual(D.contentAt(info, 14, { x: 3, y: 5, width: 100, height: 100 }), { x: 1, y: 2, width: 24, height: 24 })
+assert.deepStrictEqual(D.contentAt(info, 16, null), { x: 0, y: 0, width: 45680, height: 28406 })
+assert.deepStrictEqual(D.contentAt(info, 16, { x: 0, y: 0, width: 0, height: 5 }), { x: 0, y: 0, width: 45680, height: 28406 })
+// A hand-written sidecar missing a number, or with text for one, is ignored whole.
+assert.deepStrictEqual(D.contentAt(info, 16, { width: 40000, height: 20000 }), { x: 0, y: 0, width: 45680, height: 28406 })
+assert.deepStrictEqual(D.contentAt(info, 16, { x: "100", y: 0, width: 40000, height: 20000 }), { x: 0, y: 0, width: 45680, height: 28406 })
+assert.deepStrictEqual(D.contentAt(info, 16, { x: NaN, y: 0, width: 40000, height: 20000 }), { x: 0, y: 0, width: 45680, height: 28406 })
+assert.deepStrictEqual(D.contentAt(info, 0, content), { x: 0, y: 0, width: 1, height: 1 }, "too small to hold it: whole level")
+
+// The path stays inside the content and never shows past it.
+for (let t = 0; t < 4e5; t += 997) {
+  const v = D.viewAt(t * 2, content, 2880, 1920, 1.234)
+  assert.ok(v.x >= 3232 && v.x + 2880 <= 3232 + 38304, "x in range at " + t)
+  assert.ok(v.y >= 1792 && v.y + 1920 <= 1792 + 26240, "y in range at " + t)
+}
+// Never faster than `speed` on an axis: sample a second apart around the fastest point.
+let fastest = 0
+for (let t = 0; t < 2e5; t += 37) {
+  const a = D.axis(t, 45680, 2880, 2, 1, 0), b = D.axis(t + 1, 45680, 2880, 2, 1, 0)
+  fastest = Math.max(fastest, Math.abs(b - a))
+}
+assert.ok(fastest <= 2 + 1e-9, "never faster than speed, got " + fastest)
+assert.ok(fastest >= 1.99, "and reaches it")
+// It glides: a frame later it has moved a fraction of a pixel, not a whole one.
+{
+  const a = D.axis(1000, 45680, 2880, 2, 1, 0), b = D.axis(1000 + 1 / 32, 45680, 2880, 2, 1, 0)
+  assert.ok(b - a > 0 && b - a < 0.07, "moved " + (b - a))
+}
+// Steady, not a sine: at least 90% of top speed for most of the trip.
+{
+  const P = D.period(45680 - 2880, 2, 1)
+  let fast = 0, n = 0
+  for (let t = 0; t < P; t += P / 5000) {
+    const v = Math.abs(D.axis(t + 0.5, 45680, 2880, 2, 1, 0) - D.axis(t - 0.5, 45680, 2880, 2, 1, 0))
+    if (v >= 1.8) fast++
+    n++
+  }
+  assert.ok(fast / n > 0.85, "fast " + (fast / n))
+  // and it turns smoothly: slowing over minutes, not bouncing.
+  const v = (t) => Math.abs(D.axis(t + 0.5, 45680, 2880, 2, 1, 0) - D.axis(t - 0.5, 45680, 2880, 2, 1, 0))
+  assert.ok(v(P / 4 - 120) > 0.3 && v(P / 4 - 120) < 1.5, "two minutes before the edge " + v(P / 4 - 120))
+}
+// It reaches both edges over a full trip.
+const period = D.period(45680 - 2880, 2, 1)
+assert.ok(Math.abs(D.axis(period / 4, 45680, 2880, 2, 1, 0) - (45680 - 2880)) < 1e-6)
+assert.ok(Math.abs(D.axis(period * 3 / 4, 45680, 2880, 2, 1, 0)) < 1e-6)
+// An image narrower than the screen is centred and still.
+assert.strictEqual(D.axis(0, 1000, 2880, 2, 1, 0), -940)
+assert.strictEqual(D.axis(12345, 1000, 2880, 2, 1, 0), -940)
+assert.strictEqual(D.axis(0, 2880, 2880, 2, 1, 0), 0)
+
+// Pan by distance: the same place however fast it got there, and still at 0.
+assert.strictEqual(D.axisAt(5000, 45680, 2880, 1, 0.3), D.axis(2500, 45680, 2880, 2, 1, 0.3))
+assert.strictEqual(D.axisAt(5000, 45680, 2880, 1, 0.3), D.axis(625, 45680, 2880, 8, 1, 0.3))
+
+// Redraws: 1/16 px per frame at 2 px/s is 32 a second; faster asks for every frame.
+
+// Depth sway: none when off, bounded by the amplitude, and moving about as fast
+// as the drift itself at the deeper settings.
+assert.deepStrictEqual(D.sway(123, 0, 1), { x: 0, y: 0 })
+{
+  let maxOff = 0, maxSpeed = 0
+  for (let t = 0; t < 20000; t += 1.7) {
+    const a = D.sway(t, 24, 0.4), b = D.sway(t + 1, 24, 0.4)
+    maxOff = Math.max(maxOff, Math.abs(a.x), Math.abs(a.y))
+    maxSpeed = Math.max(maxSpeed, Math.hypot(b.x - a.x, b.y - a.y))
+  }
+  assert.ok(maxOff <= 24 && maxOff > 23, "offset " + maxOff)
+  // A 60 s loop: the nearest stars move against the nebula at a few px/s.
+  assert.ok(maxSpeed > 2 && maxSpeed < 3.2, "sway speed " + maxSpeed)
+}
+// Dolly: none when flat, the set amount at most, and it changes slowly.
+// One call a frame gives what the bindings it replaced gave.
+{
+  const area = { x: 1616, y: 896, width: 19152, height: 13120 }
+  const p = { area, screenW: 2880, screenH: 1920, phase: 0.7, tile: 512, margin: 64, layered: true,
+              origin: D.travelOrigin(area, 2880, 1920), factors: [-0.325, 0.097, null, 3.632], wrapW: 23040, wrapH: 16384 }
+  for (const [distance, t] of [[0, 0], [12345.6, 777.7], [999999, 31]]) {
+    const f = D.frame(distance, t, p)
+    const view = D.viewAt(distance, area, 2880, 1920, 0.7)
+    const cam = D.sway(t, D.LOOP_PX, 0.7)
+    assert.deepStrictEqual(f.view, view)
+    assert.deepStrictEqual(f.camera, cam)
+    assert.strictEqual(f.dolly, D.dolly(t, D.DOLLY_AMOUNT, 0.7))
+    assert.strictEqual(f.first.length, 10)
+    assert.strictEqual(f.planes.length, 16)
+    assert.strictEqual(f.first[0], D.firstTile(view.x - 64, 512, false))
+    assert.strictEqual(f.base[0], view.x - f.first[0] * 512)
+    assert.strictEqual(f.base[1], view.y - f.first[1] * 512)
+    p.factors.forEach((factor, i) => {
+      const got = f.planes.slice(4 * i, 4 * i + 4)
+      if (factor === null) return assert.deepStrictEqual(got, [0, 0, 0, 0])
+      const at = D.planeView(view, p.origin, cam, factor)
+      const col = D.firstTile(at.x - 64, 512, true), row = D.firstTile(at.y - 64, 512, true)
+      assert.deepStrictEqual([f.first[2 + 2 * i], f.first[3 + 2 * i]], [col, row])
+      assert.deepStrictEqual(got, [at.x - col * 512, at.y - row * 512,
+                                   ((at.x % 23040) + 23040) % 23040, ((at.y % 16384) + 16384) % 16384])
+      // The screen and its margin fall inside the grid's texture.
+      assert.ok(got[0] >= 64 && got[0] < 512 + 64 && got[1] >= 64 && got[1] < 512 + 64, "origin " + got)
+      assert.ok(got[2] >= 0 && got[2] < 23040 && got[3] >= 0 && got[3] < 16384)
+    })
+  }
+  // Flat: no loop, no dolly.
+  const flat = D.frame(500, 40, Object.assign({}, p, { layered: false, factors: [] }))
+  assert.deepStrictEqual(flat.camera, { x: 0, y: 0 })
+  assert.strictEqual(flat.dolly, 0)
+  assert.deepStrictEqual(flat.planes, [])
+}
+
+// How often to redraw.
+assert.strictEqual(D.redrawRate("full", 5, 120), 120)
+assert.strictEqual(D.redrawRate("balanced", 5, 120), 60)
+assert.strictEqual(D.redrawRate("balanced", 5, 50), 50)
+assert.strictEqual(D.redrawRate("nonsense", 5, 120), 60)
+for (const q of ["efficient", "light"]) {
+  assert.strictEqual(D.redrawRate(q, 0, 120), D.MIN_FPS, "never fewer than the floor")
+  assert.strictEqual(D.redrawRate(q, 2, 120), D.MIN_FPS)
+  assert.ok(Math.abs(D.redrawRate(q, 10, 120) - 30) < 1e-9, "a third of a pixel a redraw")
+  assert.strictEqual(D.redrawRate(q, 40, 120), 60, "never more than balanced")
+  assert.strictEqual(D.redrawRate(q, 40, 48), 48)
+}
+// Every nth frame: at least the rate asked for, at any refresh.
+for (const refresh of [48, 59.94, 60, 75, 90, 120, 144, 165, 240]) {
+  for (const fastest of [0, 2, 7, 9.3, 12, 15, 19, 25, 60]) {
+    for (const q of ["full", "balanced", "efficient", "light"]) {
+      const rate = D.redrawRate(q, fastest, refresh)
+      const n = D.frameSkip(refresh, rate)
+      assert.ok(Number.isInteger(n) && n >= 1)
+      assert.ok(refresh / n >= rate * 0.95, `${q} at ${refresh} Hz, ${fastest} px/s: ${refresh / n} of ${rate}`)
+      // The step between redraws, where the rate is not capped.
+      if (rate < Math.min(60, refresh)) assert.ok(fastest / (refresh / n) <= D.STEP_PX * 1.06, "step " + fastest / (refresh / n))
+    }
+  }
+}
+assert.strictEqual(D.frameSkip(120, 60), 2)
+assert.strictEqual(D.frameSkip(120, 30), 4)
+assert.strictEqual(D.frameSkip(120, 28), 4)
+assert.strictEqual(D.frameSkip(120, 20), 6)
+assert.strictEqual(D.frameSkip(59.94, 60), 1)
+assert.strictEqual(D.frameSkip(60, 20), 3)
+// A redraw's step in time: whole display frames when the gap is near one.
+assert.ok(Math.abs(D.frameTime(16, 120) - 2 / 120) < 1e-12)
+assert.ok(Math.abs(D.frameTime(17, 120) - 2 / 120) < 1e-12)
+assert.ok(Math.abs(D.frameTime(14, 120) - 2 / 120) < 1e-12, "a jittery clock still counts two frames")
+assert.ok(Math.abs(D.frameTime(25, 120) - 3 / 120) < 1e-12, "a missed frame is counted")
+assert.ok(Math.abs(D.frameTime(33, 60) - 2 / 60) < 1e-12)
+assert.strictEqual(D.frameTime(8, 60), 0.008, "frames faster than the display reports: as measured")
+assert.strictEqual(D.frameTime(3, 120), 0.003)
+assert.strictEqual(D.frameTime(0, 120), 0)
+assert.strictEqual(D.frameTime(5000, 120), 1, "never more than a second")
+assert.strictEqual(D.frameTime(-5, 120), 0)
+{
+  // A minute of 60 fps redraws timed by a millisecond clock adds up to a minute.
+  let total = 0, clock = 0
+  for (let i = 1; i <= 3600; i++) { const now = Math.round(i * 1000 / 60); total += D.frameTime(now - clock, 120); clock = now }
+  assert.ok(Math.abs(total - 60) < 1e-6, "a minute: " + total)
+}
+
+// Pacing bins scale with the gap expected.
+assert.strictEqual(D.pacingBin(16.7, 16.67), 2)
+assert.strictEqual(D.pacingBin(33.3, 33.33), 2)
+assert.strictEqual(D.pacingBin(16.7, 33.33), 0)
+assert.strictEqual(D.pacingBin(50, 33.33), 4)
+assert.strictEqual(D.pacingBin(13, 16.67), 1)
+assert.strictEqual(D.pacingBin(20, 16.67), 3)
+
+// Easing to a stop and away: still at rest, full speed at the end, never
+// backwards, and the whole ramp takes EASE_SECONDS either way.
+assert.strictEqual(D.ease(0), 0)
+assert.strictEqual(D.ease(1), 1)
+assert.strictEqual(D.ease(-1), 0)
+assert.strictEqual(D.ease(2), 1)
+assert.strictEqual(D.ease(0.5), 0.5)
+{
+  let ramp = 0, last = 0, frames = 0, travelled = 0
+  while (ramp < 1) {
+    ramp = D.rampToward(ramp, true, 1 / 60)
+    assert.ok(D.ease(ramp) >= last, "speeds up only")
+    last = D.ease(ramp)
+    travelled += last / 60
+    frames++
+  }
+  assert.ok(Math.abs(frames / 60 - D.EASE_SECONDS) < 0.05, "ramp up took " + frames / 60)
+  assert.ok(Math.abs(travelled - D.EASE_SECONDS / 2) < 0.04, "covers half the distance of full speed: " + travelled)
+  frames = 0
+  while (ramp > 0) { ramp = D.rampToward(ramp, false, 1 / 60); frames++ }
+  assert.ok(Math.abs(frames / 60 - D.EASE_SECONDS) < 0.05, "ramp down took " + frames / 60)
+  assert.strictEqual(D.rampToward(0, false, 1), 0)
+  assert.strictEqual(D.rampToward(1, true, 1), 1)
+}
+
+assert.strictEqual(D.dolly(50, 0, 1), 0)
+{
+  let top = 0, fastest = 0
+  for (let t = 0; t < 2000; t += 0.5) {
+    top = Math.max(top, Math.abs(D.dolly(t, D.DOLLY_AMOUNT, 0.3)))
+    fastest = Math.max(fastest, Math.abs(D.dolly(t + 1, D.DOLLY_AMOUNT, 0.3) - D.dolly(t, D.DOLLY_AMOUNT, 0.3)))
+  }
+  assert.ok(top > 0.00199 && top <= 0.002, "dolly " + top)
+  // Even the nearest plane (factor 9 at most) moves its corner about 2 px/s.
+  assert.ok(fastest * 9 * 1730 < 2.1, "corner moves " + fastest * 9 * 1730 + " px/s")
+}
+
+// Travel: at the middle of the view's range every plane is where it was
+// photographed; elsewhere a plane slides by its factor times the distance
+// from there, so nearer planes move faster and planes behind lag.
+{
+  const area = { x: 3232, y: 1792, width: 38304, height: 26240 }
+  const o = D.travelOrigin(area, 2880, 1920)
+  assert.deepStrictEqual(o, { x: 3232 + 17712, y: 1792 + 12160 })
+  const still = { x: 0, y: 0 }
+  assert.deepStrictEqual(D.planeView(o, o, still, 2), o)
+  const v = { x: o.x + 100, y: o.y - 50 }
+  assert.deepStrictEqual(D.planeView(v, o, still, 2), { x: v.x + 200, y: v.y - 100 })
+  assert.deepStrictEqual(D.planeView(v, o, still, -0.5), { x: v.x - 50, y: v.y + 25 })
+  assert.deepStrictEqual(D.planeView(v, o, still, 0), v)
+  // The loop is a camera motion too: the plane follows by its factor.
+  assert.deepStrictEqual(D.planeView(o, o, { x: 4, y: -2 }, 3), { x: o.x + 12, y: o.y - 6 })
+  // So the plane's speed on screen is (1 + factor) times the pan.
+  const a = D.viewAt(1000, area, 2880, 1920, 0), b = D.viewAt(1001, area, 2880, 1920, 0)
+  const pa = D.planeView(a, o, still, 4), pb = D.planeView(b, o, still, 4)
+  assert.ok(Math.abs((pb.x - pa.x) - 5 * (b.x - a.x)) < 1e-6)
+}
+
+// Wrapping: a whole number of tiles at every level down to a sixteenth, the
+// same distance at each level, and never less than the image.
+{
+  const info = { width: 45680, height: 28406, tileSize: 512, format: "jpg" }
+  const top = D.maxLevel(info.width, info.height)
+  for (let down = 0; down <= D.WRAP_LEVELS; down++) {
+    const w = D.wrapTiles(info, top - down), size = D.levelSize(info, top - down)
+    assert.strictEqual(w.cols * 512 * Math.pow(2, down), 49152, "level -" + down)
+    assert.strictEqual(w.rows * 512 * Math.pow(2, down), 32768, "level -" + down)
+    assert.ok(w.cols >= size.cols && w.rows >= size.rows)
+  }
+  assert.strictEqual(D.wrapIndex(-1, 96), 95)
+  assert.strictEqual(D.wrapIndex(96, 96), 0)
+  assert.strictEqual(D.wrapIndex(5, 96), 5)
+}
+
+// Redraws keep up with the fastest layer: the pan alone when flat, the
+// nearest plane's (1 + factor) times it with depth, and the loop and dolly
+// even when the view holds still.
+assert.strictEqual(D.fastest(8, 0, 1730), 8)
+assert.ok(Math.abs(D.fastest(8, 4, 0) - (40 + 4 * D.LOOP_PX * 2 * Math.PI / 60 * 1.3)) < 1e-9)
+assert.ok(D.fastest(0, 4, 1730) > 2 && D.fastest(0, 4, 1730) < 5, "still: " + D.fastest(0, 4, 1730))
+
+// Slots: enough for any offset, never more than the level has.
+assert.strictEqual(D.slotCount(2880, 512, 90), 7)
+assert.strictEqual(D.slotCount(1920, 512, 56), 5)
+assert.strictEqual(D.slotCount(2880, 512, 3), 3)
+assert.strictEqual(D.slotCount(2048, 512, 90), 5, "an exact multiple can still straddle one more")
+for (let x = 0; x < 45680 - 2880; x += 61.37) {
+  const first = D.firstTile(x, 512), n = D.slotCount(2880, 512, 90)
+  const shown = new Set()
+  for (let i = 0; i < n; i++) shown.add(D.slotTile(i, first, n))
+  const last = Math.floor((x + 2880) / 512)   // a fractional view touches one more pixel
+  for (let c = first; c <= last; c++) assert.ok(shown.has(c), "column " + c + " missing at x=" + x)
+}
+// Moving one tile on reassigns exactly one slot.
+{
+  const n = 7
+  let changed = 0
+  for (let i = 0; i < n; i++) if (D.slotTile(i, 10, n) !== D.slotTile(i, 11, n)) changed++
+  assert.strictEqual(changed, 1)
+}
+assert.strictEqual(D.firstTile(-940, 512), 0)
+assert.strictEqual(D.firstTile(-940, 512, true), -2, "a wrapping grid goes on to the left")
+
+// Phases differ per screen and stay in range.
+assert.notStrictEqual(D.phaseFor("eDP-1"), D.phaseFor("DP-9"))
+assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
+
+// Only a change of image, zoom, or depth on or off reloads the tiles in view.
+{
+  const base = { source: "~/a.dzi", zoom: 0.5, depth: 1, quality: "balanced", speed: 2, blacks: 0 }
+  const same = (patch) => D.reloadKey(Object.assign({}, base, patch)) === D.reloadKey(base)
+  assert.ok(same({ speed: 8 }) && same({ blacks: 1 }) && same({ depth: 2.5 }) && same({ quality: "efficient" }))
+  assert.ok(same({ behindWindows: true }) && same({ enabled: false }))
+  assert.ok(!same({ depth: 0 }) && !same({ zoom: 0.25 }) && !same({ quality: "light" }) && !same({ source: "~/b.dzi" }))
+  assert.strictEqual(D.reloadKey({}), D.reloadKey({ zoom: 0.5, depth: 1 }), "defaults count as themselves")
+  assert.strictEqual(typeof D.reloadKey(null), "string")
+}
+
+// Which screens drift.
+{
+  const three = ["eDP-1", "DP-1", "DP-2"]
+  assert.deepStrictEqual(D.driftScreens(undefined, three), three)
+  assert.deepStrictEqual(D.driftScreens([], three), three)
+  assert.deepStrictEqual(D.driftScreens(["DP-2", "eDP-1"], three), ["eDP-1", "DP-2"], "in the order connected")
+  assert.deepStrictEqual(D.driftScreens(["DP-1"], ["eDP-1"]), ["eDP-1"], "none of the named ones connected: all drift")
+  assert.deepStrictEqual(D.driftScreens("DP-1", three), three, "anything but a list counts as all")
+  assert.deepStrictEqual(D.driftScreens(["DP-1"], []), [])
+
+  assert.deepStrictEqual(D.toggleScreen([], three, "DP-1"), ["eDP-1", "DP-2"], "switch one off")
+  assert.deepStrictEqual(D.toggleScreen(["eDP-1", "DP-2"], three, "DP-1"), [], "all on again: the list empties, so new screens join")
+  assert.deepStrictEqual(D.toggleScreen(["DP-1"], three, "DP-1"), null, "the last one can't be switched off")
+  assert.deepStrictEqual(D.toggleScreen(["DP-1"], three, "HDMI-9"), null, "a screen that isn't there")
+  assert.deepStrictEqual(D.toggleScreen(["DP-1", "DP-2"], ["eDP-1"], "eDP-1"), null, "undocked, the only screen keeps drifting")
+  assert.deepStrictEqual(D.toggleScreen(["DP-7", "eDP-1"], ["eDP-1", "DP-1"], "DP-1"), ["DP-7", "eDP-1", "DP-1"],
+    "a named screen that is away keeps its place")
+}
+
+// The list of still pictures.
+{
+  const list = D.photoList({ photos: [
+    { name: "gum31", file: "gum31.jpg", title: "Gum 31", credit: "NASA" },
+    { name: "../etc", file: "x.jpg" }, { name: "a", file: "../../x.jpg" }, { name: "b", file: "sub/x.jpg" },
+    { name: "plain", file: "plain.jpg" }, null, "text",
+    { name: "long", file: "long.jpg", title: "t".repeat(200), credit: "<img src=x>".repeat(100) } ] })
+  assert.deepStrictEqual(list.map(p => p.name), ["gum31", "plain", "long"])
+  assert.strictEqual(list[1].title, "plain")
+  assert.ok(list[2].title.length === 60 && list[2].credit.length === 400)
+  assert.deepStrictEqual(D.photoList(null), [])
+  assert.deepStrictEqual(D.photoList({ photos: "no" }), [])
+}
+
+console.log("drift: ok")

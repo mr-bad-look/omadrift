@@ -1,0 +1,132 @@
+#!/bin/bash
+# Fetch the image Omadrift shows. The plugin comes from git; its tiles are too
+# big for that, so they are a release download, checked against the checksums
+# kept here in tiles/.
+#   setup            the standard tiles: everything up to half zoom, about 400 MB,
+#                    and six stills for screens that don't drift, 23 MB
+#   setup --full     the full-detail tiles as well, about 890 MB more
+#   setup --check    say what is here, change nothing
+# Tiles go to ~/.local/share/omadrift. Nothing else on the machine is changed.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+name=gum31
+release=tiles-gum31-1
+share="$HOME/.local/share/omadrift"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/omadrift"
+sums="$here/tiles/$name.sha256"
+photos=omadrift-photos-1.tar
+
+have_standard() { [[ -f $share/$name.dzi && -d $share/${name}_files ]]; }
+# The image's finest level, from its size in the .dzi.
+finest() {
+  python3 -I -c 'import math, re, sys
+t = open(sys.argv[1]).read()
+print(math.ceil(math.log2(max(int(re.search(r"Width=\"(\d+)\"", t).group(1)), int(re.search(r"Height=\"(\d+)\"", t).group(1))))))' "$share/$name.dzi"
+}
+have_full() { have_standard && [[ -d $share/${name}_files/$(finest) ]]; }
+have_photos() { [[ -f $share/photos/index.json ]]; }
+
+check() {
+  if ! have_standard; then echo "No tiles in $share yet. Run: $here/setup"; return; fi
+  echo "Tiles are in $share ($(du -sh "$share" | cut -f1))."
+  if have_full; then
+    echo "Full-detail tiles are here too."
+  else
+    echo "Standard tiles: zoom up to Half. For Full detail: $here/setup --full"
+  fi
+  if have_photos; then
+    echo "The stills for other screens are here too."
+  else
+    echo "No stills for other screens yet (only needed with several monitors). Run: $here/setup"
+  fi
+}
+
+mode=standard
+case ${1:-} in
+  "") ;;
+  --full) mode=full ;;
+  --check) check; exit 0 ;;
+  *) sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac
+
+for tool in curl tar sha256sum python3; do
+  command -v "$tool" >/dev/null || { echo "Needs $tool." >&2; exit 1; }
+done
+[[ -f $sums ]] || { echo "No checksums at $sums; is this a complete copy of the plugin?" >&2; exit 1; }
+
+# Where the releases are: beside the repository this copy was cloned from,
+# unless OMADRIFT_TILES_URL names another place (a mirror, or a folder).
+base=${OMADRIFT_TILES_URL:-}
+if [[ -z $base ]]; then
+  origin=$(git -C "$here" remote get-url origin 2>/dev/null || true)
+  if [[ $origin =~ github\.com[:/]+([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]]; then
+    base="https://github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}/releases/download/$release"
+  else
+    echo "Can't tell where the tiles are published: this copy has no GitHub origin." >&2
+    echo "Set OMADRIFT_TILES_URL to the address of the folder holding the tile archives." >&2
+    exit 1
+  fi
+fi
+
+fetch() {  # fetch <archive name> <free space needed, MB> [checksum file]
+  local asset=$1 need=$2 sums=${3:-$sums} want got free
+  want=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$sums")
+  [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "No checksum for $asset in $sums" >&2; exit 1; }
+  mkdir -p "$cache" "$share"
+  free=$(df -Pm "$share" | awk 'NR == 2 { print $4 }')
+  if (( free < need )); then echo "Needs about $need MB free in $share; there is $free MB." >&2; exit 1; fi
+  echo "Fetching $asset from $base ..."
+  # Resumes a download that was cut short.
+  curl -fL --retry 3 -C - -o "$cache/$asset.part" "$base/$asset"
+  got=$(sha256sum "$cache/$asset.part" | cut -d' ' -f1)
+  if [[ $got != "$want" ]]; then
+    rm -f -- "$cache/$asset.part"
+    echo "$asset does not match its checksum, so it was thrown away. Try again; if it keeps failing, the download source is wrong." >&2
+    exit 1
+  fi
+  echo "Checksum matches. Unpacking into $share ..."
+  # Unpacked aside and moved in, the image's own .dzi last: the drift starts
+  # the moment that file is there, and by then every tile is.
+  local aside="$share/.unpack.$$" item pyramid level
+  rm -rf -- "$aside"
+  mkdir "$aside"
+  tar -xf "$cache/$asset.part" -C "$aside" --no-same-owner --no-same-permissions
+  for item in "$aside"/*; do
+    [[ -e $item ]] || continue
+    if [[ -d $item && -d $share/${item##*/} ]]; then
+      # A pyramid that is already here gains the levels it lacks.
+      pyramid=${item##*/}
+      for level in "$item"/*; do
+        if [[ ! -e $share/$pyramid/${level##*/} ]]; then mv "$level" "$share/$pyramid/"; fi
+      done
+    elif [[ ${item##*/} != "$name.dzi" && ! -e $share/${item##*/} ]]; then
+      mv "$item" "$share/"
+    fi
+  done
+  if [[ -f $aside/$name.dzi && ! -e $share/$name.dzi ]]; then mv "$aside/$name.dzi" "$share/"; fi
+  rm -rf -- "$aside"
+  rm -f -- "$cache/$asset.part"
+}
+
+if ! have_standard; then
+  fetch "omadrift-$name-standard.tar" 900
+else
+  echo "The standard tiles are already in $share."
+fi
+if have_photos; then
+  echo "The stills for other screens are already there."
+elif [[ -f $here/tiles/photos.sha256 ]]; then
+  fetch "$photos" 60 "$here/tiles/photos.sha256"
+fi
+if [[ $mode == full ]]; then
+  if have_full; then
+    echo "The full-detail tiles are already there."
+  else
+    fetch "omadrift-$name-full.tar" 1900
+  fi
+  # Written in place, so the running drift sees the change.
+  printf '{"topLevel": %s}\n' "$(finest)" > "$share/$name.pack.json"
+fi
+check
+echo "The drift picks the tiles up by itself within a few seconds; its button is on the bar (right-click for the menu)."

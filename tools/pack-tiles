@@ -1,0 +1,71 @@
+#!/bin/bash
+# Make the two tile archives a release carries, and their checksums.
+#   tools/pack-tiles [name] [output folder] [tiles folder]
+# From the tiles folder (default ~/.local/share/omadrift), writes into the
+# output folder (default ~/omadrift-release):
+#   omadrift-<name>-standard.tar   every pyramid the drift reads, without its
+#                                  finest level, and <name>.pack.json saying so
+#   omadrift-<name>-full.tar       the finest level of each pyramid
+# and puts their checksums in tiles/<name>.sha256, which `setup` checks a
+# download against. Commit that file, then upload the two archives to the
+# release `setup` names.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+name=${1:-gum31}
+out=${2:-$HOME/omadrift-release}
+share=${3:-$HOME/.local/share/omadrift}
+[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Odd image name: $name" >&2; exit 1; }
+[[ -f $share/$name.dzi && -d $share/${name}_files ]] || { echo "No tiles for $name in $share (tools/make-tiles)" >&2; exit 1; }
+mkdir -p "$out" "$here/tiles"
+standard="$out/omadrift-$name-standard.tar"
+full="$out/omadrift-$name-full.tar"
+[[ ! -e $standard && ! -e $full ]] || { echo "$standard or $full is already there; move it away first." >&2; exit 1; }
+
+# The tiles in use: the plain pyramid, and what its depth file names.
+mapfile -t items < <(python3 -I - "$share" "$name" <<'PY'
+import json, os, sys
+share, name = sys.argv[1:3]
+items = [name + ".dzi", name + "_files", name + ".drift.json"]
+depth = os.path.join(share, name + "-depth.json")
+if os.path.exists(depth):
+    d = json.load(open(depth))
+    items.append(name + "-depth.json")
+    if isinstance(d.get("base"), str):
+        items += [d["base"] + ".dzi", d["base"] + "_files"]
+    for plane in d.get("planes") or []:
+        if isinstance(plane.get("tiles"), str):
+            items += [plane["tiles"] + ".dzi", plane["tiles"] + "_files"]
+        if isinstance(plane.get("index"), str):
+            items.append(plane["index"])
+    for key in ("relief", "dust"):
+        if isinstance(d.get(key), dict) and isinstance(d[key].get("file"), str):
+            items.append(d[key]["file"])
+for item in items:
+    if os.path.basename(item) == item and os.path.exists(os.path.join(share, item)):
+        print(item)
+PY
+)
+top=$(ls "$share/${name}_files" | sort -n | tail -1)
+[[ $top =~ ^[0-9]+$ ]] || { echo "No levels in $share/${name}_files" >&2; exit 1; }
+
+note=$(mktemp -d)
+trap 'rm -rf -- "$note"; rm -f -- "$standard.part" "$full.part"' EXIT
+printf '{"topLevel": %s}\n' "$((top - 1))" > "$note/$name.pack.json"
+finest=()
+for item in "${items[@]}"; do
+  if [[ $item == *_files && -d $share/$item/$top ]]; then finest+=("$item/$top"); fi
+done
+
+# The same bytes whoever packs and whenever: sorted, no owner, no dates, and
+# without the note libvips leaves in each pyramid saying when it was made.
+same=(--sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude=vips-properties.xml)
+echo "Packing the standard tiles (levels 0 to $((top - 1)))..."
+tar -cf "$standard.part" "${same[@]}" --exclude="*_files/$top" -C "$share" "${items[@]}" -C "$note" "$name.pack.json"
+echo "Packing the full-detail tiles (level $top)..."
+tar -cf "$full.part" "${same[@]}" -C "$share" "${finest[@]}"
+mv "$standard.part" "$standard"
+mv "$full.part" "$full"
+(cd "$out" && sha256sum "omadrift-$name-standard.tar" "omadrift-$name-full.tar") > "$here/tiles/$name.sha256"
+ls -lh "$standard" "$full" | awk '{ print $5, $9 }'
+echo "Checksums: $here/tiles/$name.sha256"

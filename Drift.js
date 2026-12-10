@@ -1,0 +1,359 @@
+// Pure maths for the drift background: the tile pyramid, the path the view
+// takes, and which tile each slot shows. Also loaded by node for tests.
+
+// The fields of a Deep Zoom .dzi descriptor, or null when it is not one this
+// renderer can draw (tiles must not overlap).
+function parseDzi(text) {
+  var s = String(text || "")
+  function attr(name) {
+    var m = s.match(new RegExp("\\b" + name + "\\s*=\\s*\"([^\"]*)\""))
+    return m ? m[1] : null
+  }
+  var width = parseInt(attr("Width"), 10)
+  var height = parseInt(attr("Height"), 10)
+  var tileSize = parseInt(attr("TileSize"), 10)
+  var overlap = parseInt(attr("Overlap") || "0", 10)
+  var format = attr("Format")
+  if (!(width > 0 && height > 0 && tileSize > 0) || overlap !== 0) return null
+  if (!format || !/^[a-z0-9]+$/i.test(format)) return null
+  return { width: width, height: height, tileSize: tileSize, format: format }
+}
+
+// Deep Zoom halves the image per level until it is one pixel, so the full
+// image is level ceil(log2(longest side)).
+function maxLevel(width, height) {
+  return Math.ceil(Math.log(Math.max(width, height)) / Math.LN2)
+}
+
+// The level to draw for a scale (1 = one image pixel per screen pixel,
+// 0.5 = half that), rounded to the nearest level the pyramid has.
+function levelFor(info, scale) {
+  var top = maxLevel(info.width, info.height)
+  var s = Number(scale)
+  if (!(s > 0)) s = 1
+  var down = Math.round(-Math.log(Math.min(s, 1)) / Math.LN2)
+  return Math.max(0, top - Math.max(0, down))
+}
+
+// The pixel size of a level and how many tiles it has across and down.
+function levelSize(info, level) {
+  var shift = Math.pow(2, maxLevel(info.width, info.height) - level)
+  var w = Math.ceil(info.width / shift)
+  var h = Math.ceil(info.height / shift)
+  return { width: w, height: h, cols: Math.ceil(w / info.tileSize), rows: Math.ceil(h / info.tileSize) }
+}
+
+// How sharply the view turns at each edge: 0 would make each axis a sine,
+// which crawls for much of the way and nearly stops near the edges; 1 a hard
+// bounce. At 0.995 it holds at least 90% of its speed 87% of the time and
+// eases through each turn over a few minutes.
+var ROUNDING = 0.995
+
+// The time for one trip there and back along an axis.
+function period(travel, speed, stretch) {
+  return Math.PI * travel * ROUNDING / (speed * Math.asin(ROUNDING)) * (stretch > 0 ? stretch : 1)
+}
+
+// Where the view's top-left edge is along one axis at time t (seconds), in
+// level pixels, fractions included: the view glides rather than stepping a
+// whole pixel at a time. It crosses at a steady `speed` (pixels per second)
+// and rounds off each turn, a triangle wave with soft corners. An image
+// narrower than the screen sits centred (a negative offset, whole pixels) and
+// does not move.
+function axis(t, imageSpan, screenSpan, speed, stretch, phase) {
+  return axisAt(t * (speed > 0 ? speed : 1), imageSpan, screenSpan, stretch, phase)
+}
+
+// The same, by how far the view has travelled (in pixels at full speed)
+// rather than for how long: the pan keeps its place when the speed changes,
+// and holds still at speed 0.
+function axisAt(distance, imageSpan, screenSpan, stretch, phase) {
+  var travel = imageSpan - screenSpan
+  if (travel <= 0) return -Math.floor(-travel / 2)
+  var phi = 2 * Math.PI * distance / period(travel, 1, stretch) + (phase || 0)
+  var x = travel / 2 * (1 + Math.asin(ROUNDING * Math.sin(phi)) / Math.asin(ROUNDING))
+  return Math.max(0, Math.min(travel, x))
+}
+
+// Depth is real perspective for a camera travelling sideways: the pan. Each
+// layer has a rate, how fast it slides against the nebula as a share of the
+// pan (Zn / Z - 1 for something at distance Z, the nebula at Zn: 1 at half
+// the nebula's distance, -0.5 at twice it), times the chosen exaggeration;
+// that product is the layer's factor. Stars keep sliding as long as the view
+// travels, so they come loose from where they were photographed: a plane is
+// where they are when the view is at the middle of its range (travelOrigin),
+// moved on by factor times how far the view is from there, and wraps around
+// the image.
+function travelOrigin(area, screenW, screenH) {
+  return { x: area.x + (area.width - screenW) / 2, y: area.y + (area.height - screenH) / 2 }
+}
+
+// Where a plane at `factor` is seen from, in level pixels: the view, plus its
+// slide against the nebula from the travel and from the camera's loop.
+function planeView(view, origin, camera, factor) {
+  var f = Number(factor) || 0
+  return { x: view.x + f * (view.x - origin.x + camera.x), y: view.y + f * (view.y - origin.y + camera.y) }
+}
+
+// Planes wrap around after a whole number of tiles at every level down to a
+// sixteenth: the image's size rounded up to 16 tiles at full size. The empty
+// strip that rounding adds is crossed like a patch of sky without stars.
+var WRAP_LEVELS = 4
+
+function wrapTiles(info, level) {
+  var unit = info.tileSize * Math.pow(2, WRAP_LEVELS)
+  var shift = Math.pow(2, maxLevel(info.width, info.height) - level)
+  return {
+    cols: Math.max(1, Math.ceil(Math.ceil(info.width / unit) * unit / shift / info.tileSize)),
+    rows: Math.max(1, Math.ceil(Math.ceil(info.height / unit) * unit / shift / info.tileSize))
+  }
+}
+
+function wrapIndex(i, n) {
+  return ((i % n) + n) % n
+}
+
+// On top of the pan, the camera also circles on a small loop and eases in and
+// out (a dolly), so the layers keep moving against each other even when the
+// view holds still. Both are camera motions too, so each layer follows by its
+// factor. The loop's horizontal and vertical periods differ by an irrational
+// ratio, so it wanders rather than tracing one ellipse. Neither adds to the
+// pan: the view still crosses the image at the set speed.
+var SWAY_PERIOD = 60    // seconds for one horizontal swing
+var LOOP_PX = 4         // the loop's reach, in pixels per unit of factor
+
+function sway(t, amplitude, phase) {
+  if (!(amplitude > 0)) return { x: 0, y: 0 }
+  var a = 2 * Math.PI * t / SWAY_PERIOD + (phase || 0)
+  return { x: amplitude * Math.sin(a), y: amplitude * 0.7 * Math.sin(a * 0.6180339887 + 1.3) }
+}
+
+// The dolly: nearer layers grow and shrink about the screen's centre more
+// than farther ones. Returns the scale change per unit of factor, at most
+// `amount`, with a period unrelated to the loop's, so the two never fall into
+// step.
+// The view eases to a stop when a window covers it or it is paused, and eases
+// away again, over this long: ramp goes 0..1 in a straight line and the speed
+// follows the smooth curve below, so it neither snaps nor lurches.
+var EASE_SECONDS = 1.5
+function ease(ramp) {
+  var x = Math.min(1, Math.max(0, ramp))
+  return x * x * (3 - 2 * x)
+}
+function rampToward(ramp, moving, dt) {
+  var step = dt / EASE_SECONDS
+  return moving ? Math.min(1, ramp + step) : Math.max(0, ramp - step)
+}
+
+var DOLLY_PERIOD = 97      // seconds for one push in and back
+var DOLLY_AMOUNT = 0.002   // 0.2% per unit of factor
+
+function dolly(t, amount, phase) {
+  if (!(amount > 0)) return 0
+  return amount * Math.sin(2 * Math.PI * t / DOLLY_PERIOD + 0.7 * (phase || 0))
+}
+
+// The fastest anything on screen moves, in pixels per second; 0 when nothing
+// does, and the drift can stop redrawing. That is the nearest plane, which
+// slides at (1 + factor) times the pan, plus its share of the loop and the
+// dolly at the screen's corner.
+function fastest(speed, maxFactor, halfDiagonal) {
+  var f = Math.abs(Number(maxFactor) || 0)
+  var pan = speed > 0 ? speed : 0
+  return pan * (1 + f) + f * (LOOP_PX * 2 * Math.PI / SWAY_PERIOD * 1.3
+                              + DOLLY_AMOUNT * (halfDiagonal || 0) * 2 * Math.PI / DOLLY_PERIOD)
+}
+
+// The part of a level the view may cover: the image's content rectangle (from
+// make-tiles, in full-resolution pixels), scaled to the level and rounded
+// inwards, or the whole level when there is none.
+function contentAt(info, level, content) {
+  var size = levelSize(info, level)
+  var c = content
+  // A sidecar written by hand may lack a number; then the whole level it is.
+  var sound = !!c && [c.x, c.y, c.width, c.height].every(function(v) { return typeof v === "number" && isFinite(v) })
+  if (!sound || !(c.width > 0 && c.height > 0)) return { x: 0, y: 0, width: size.width, height: size.height }
+  var shift = Math.pow(2, maxLevel(info.width, info.height) - level)
+  var x0 = Math.max(0, Math.ceil(c.x / shift)), y0 = Math.max(0, Math.ceil(c.y / shift))
+  var x1 = Math.min(size.width, Math.floor((c.x + c.width) / shift))
+  var y1 = Math.min(size.height, Math.floor((c.y + c.height) / shift))
+  if (x1 <= x0 || y1 <= y0) return { x: 0, y: 0, width: size.width, height: size.height }
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
+// Both axes, within the content rectangle. The vertical period is stretched by an irrational factor so the
+// path never closes on itself: over a day or two it wanders the whole image.
+var VERTICAL_STRETCH = 1.324717957244746   // the plastic number
+
+function viewAt(distance, area, screenW, screenH, phase) {
+  return {
+    x: area.x + axisAt(distance, area.width, screenW, 1, phase),
+    y: area.y + axisAt(distance, area.height, screenH, VERTICAL_STRETCH, phase * 1.618)
+  }
+}
+
+// Everything that moves from one redraw to the next, worked out in one go:
+// the view, the camera's loop and dolly, and for the base and each plane the
+// first tile in view and where the screen's top-left falls in its texture.
+// One call a frame is the shell's whole share of the work; done as a chain
+// of bindings, one per value, it took several times the processor time.
+//   p: { area, screenW, screenH, phase, tile, margin, layered, origin (the
+//        travel origin), factors (one per plane, null for none), wrapW, wrapH }
+// Returns { view, camera, dolly, first: [base col, row, plane 1 col, row...],
+//   base: [x, y] the screen's top-left in the base's texture,
+//   planes: four numbers a plane, the same in the plane's texture (x, y) and
+//   in the plane's whole wrapped image (x, y) }.
+function frame(distance, t, p) {
+  var view = viewAt(distance, p.area, p.screenW, p.screenH, p.phase)
+  var cam = sway(t, p.layered ? LOOP_PX : 0, p.phase)
+  var tile = p.tile
+  var col = firstTile(view.x - p.margin, tile, false)
+  var row = firstTile(view.y - p.margin, tile, false)
+  var first = [col, row]
+  var planes = []
+  for (var i = 0; i < p.factors.length; i++) {
+    var f = p.factors[i]
+    if (f === null || f === undefined) {
+      first.push(0, 0)
+      planes.push(0, 0, 0, 0)
+      continue
+    }
+    var at = planeView(view, p.origin, cam, f)
+    var c = firstTile(at.x - p.margin, tile, true)
+    var r = firstTile(at.y - p.margin, tile, true)
+    first.push(c, r)
+    planes.push(at.x - c * tile, at.y - r * tile,
+                ((at.x % p.wrapW) + p.wrapW) % p.wrapW, ((at.y % p.wrapH) + p.wrapH) % p.wrapH)
+  }
+  return { view: view, camera: cam, dolly: dolly(t, p.layered ? DOLLY_AMOUNT : 0, p.phase),
+           first: first, base: [view.x - col * tile, view.y - row * tile], planes: planes }
+}
+
+// How often to redraw. "full" is every frame the display shows and
+// "balanced" 60 a second. "efficient" and "light" follow the motion: often
+// enough that the fastest thing on screen moves no more than STEP_PX between
+// redraws, which at these speeds is far fewer than 60, and never fewer than
+// MIN_FPS. A third of a pixel is well under what an eye resolves at a desk,
+// so a slow drift looks the same drawn 30 times a second as 120.
+var STEP_PX = 1 / 3
+var MIN_FPS = 20
+function redrawRate(quality, fastest, refresh) {
+  if (quality === "full") return refresh
+  var cap = Math.min(60, refresh)
+  if (quality !== "efficient" && quality !== "light") return cap
+  return Math.min(cap, Math.max(MIN_FPS, (Number(fastest) || 0) / STEP_PX))
+}
+// Redraw on every nth frame the display shows: the most frames skipped that
+// still gives at least `rate` a second, on a steady beat.
+function frameSkip(refresh, rate) {
+  return Math.max(1, Math.floor(refresh / rate + 0.05))
+}
+// How much time a redraw moves the view on by, in seconds, from the
+// milliseconds since the last one. Redraws land on the display's frames, so
+// the true gap is a whole number of them; the clock reads it to the nearest
+// millisecond with a couple more of jitter, which would make the steps
+// uneven. So a gap within a third of a frame of a whole number counts as
+// that many frames. Anything else (a display whose frames don't come at the
+// rate it reports) is taken as measured. At most a second, so the view never
+// jumps after a suspend or a stall.
+function frameTime(ms, refresh) {
+  var interval = 1000 / refresh
+  var frames = Math.round(ms / interval)
+  var even = frames >= 1 && Math.abs(ms - frames * interval) <= 0.35 * interval
+  return Math.min(1, Math.max(0, (even ? frames * interval : ms) / 1000))
+}
+// Which of five bins a gap between redraws falls in, against the gap
+// expected: well early, early, on the beat, late, well late.
+function pacingBin(ms, expected) {
+  var x = ms / expected
+  return x < 0.72 ? 0 : x < 0.9 ? 1 : x < 1.11 ? 2 : x < 1.32 ? 3 : 4
+}
+
+// How many tile slots cover a screen span at any offset: every tile the span
+// can touch, and never more than the level has.
+function slotCount(screenSpan, tileSize, levelTiles) {
+  return Math.max(1, Math.min(levelTiles, Math.ceil(screenSpan / tileSize) + 1))
+}
+
+// Slots wrap around: slot i always shows the tile index that is congruent to
+// i among the n tiles starting at the first one in view. Moving one tile on
+// reassigns exactly one row or column of slots, the one that just left the
+// screen, so the rest keep their decoded tiles.
+function slotTile(slot, firstTile, n) {
+  return firstTile + (((slot - firstTile) % n) + n) % n
+}
+
+// The first tile in view. A wrapping grid has tiles on every side, so the
+// index may go below zero (wrapIndex says which tile it shows).
+function firstTile(offset, tileSize, wraps) {
+  var i = Math.floor(offset / tileSize)
+  return wraps ? i : Math.max(0, i)
+}
+
+// A stable phase per screen name, so two monitors look at different places.
+function phaseFor(name) {
+  var h = 0
+  var s = String(name || "")
+  for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 100003
+  return h / 100003 * 2 * Math.PI
+}
+
+// What decides which tiles are in view: the image, the zoom (its level), and
+// whether the star layers are in use. Two settings with the same key show the
+// same tiles; a change of key reloads every one of them.
+function reloadKey(config) {
+  var c = config && typeof config === "object" ? config : {}
+  return [typeof c.source === "string" ? c.source : "", c.zoom > 0 ? Number(c.zoom) : 0.5,
+          c.depth === undefined || c.depth > 0 ? 1 : 0, c.quality === "light" ? 1 : 0].join("|")
+}
+
+// Which of the connected screens drift: the ones the settings name, or all of
+// them when none is named, or when none of the named ones is connected (a
+// laptop away from its dock still drifts). Names, in the order connected.
+function driftScreens(wanted, connected) {
+  var names = Array.isArray(wanted) ? wanted : []
+  var here = connected.filter(function(n) { return names.indexOf(n) >= 0 })
+  return here.length > 0 ? here : connected.slice()
+}
+
+// The settings' list of screens after `name` is switched on or off: [] when
+// every connected screen drifts (so a screen plugged in later joins them),
+// null when that would leave none drifting, which is refused. Screens named
+// in the settings but not connected now keep their place in the list.
+function toggleScreen(wanted, connected, name) {
+  if (connected.indexOf(name) < 0) return null
+  var now = driftScreens(wanted, connected)
+  var on = now.indexOf(name) < 0
+  var next = connected.filter(function(n) { return n === name ? on : now.indexOf(n) >= 0 })
+  if (next.length === 0) return null
+  var away = (Array.isArray(wanted) ? wanted : []).filter(function(n) {
+    return typeof n === "string" && connected.indexOf(n) < 0 })
+  if (next.length === connected.length && away.length === 0) return []
+  return away.concat(next)
+}
+
+// The still pictures listed in photos/index.json, for the screens that don't
+// drift: only entries with a plain name and file name are kept, and their
+// text is cut to a sensible length.
+function photoList(index) {
+  var list = index && Array.isArray(index.photos) ? index.photos : []
+  var plain = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+  var out = []
+  for (var i = 0; i < list.length && out.length < 24; i++) {
+    var p = list[i]
+    if (!p || typeof p.name !== "string" || typeof p.file !== "string" || !plain.test(p.name) || !plain.test(p.file)) continue
+    out.push({ name: p.name, file: p.file,
+               title: (typeof p.title === "string" && p.title ? p.title : p.name).slice(0, 60),
+               credit: typeof p.credit === "string" ? p.credit.slice(0, 400) : "" })
+  }
+  return out
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { driftScreens: driftScreens, toggleScreen: toggleScreen, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
+                     axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
+                     frame: frame, frameTime: frameTime, redrawRate: redrawRate, frameSkip: frameSkip, pacingBin: pacingBin, STEP_PX: STEP_PX, MIN_FPS: MIN_FPS, ease: ease, rampToward: rampToward, EASE_SECONDS: EASE_SECONDS, dolly: dolly, DOLLY_PERIOD: DOLLY_PERIOD, DOLLY_AMOUNT: DOLLY_AMOUNT, LOOP_PX: LOOP_PX, fastest: fastest,
+                     travelOrigin: travelOrigin, planeView: planeView, wrapTiles: wrapTiles, wrapIndex: wrapIndex, WRAP_LEVELS: WRAP_LEVELS,
+                     viewAt: viewAt, slotCount: slotCount, slotTile: slotTile,
+                     firstTile: firstTile, phaseFor: phaseFor, VERTICAL_STRETCH: VERTICAL_STRETCH }
+}

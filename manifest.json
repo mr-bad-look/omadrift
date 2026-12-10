@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "mr-bad-look.omadrift",
+  "name": "Omadrift",
+  "version": "0.9.0",
+  "author": "mr-bad-look",
+  "license": "MIT",
+  "description": "Desktop background that drifts slowly across the Roman Space Telescope's image of Gum 31, its stars moving by their approximate distances",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omadrift",
+    "description": "Turn the drifting background on or off and set its speed, depth, zoom, blacks and quality",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

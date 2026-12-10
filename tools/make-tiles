@@ -1,0 +1,41 @@
+#!/bin/bash
+# Cut a large image into the Deep Zoom tile pyramid the drift background reads.
+#   tools/make-tiles <image> [name]
+# Writes ~/.local/share/omadrift/<name>.dzi, <name>_files/ and <name>.drift.json
+# (the part free of empty borders and the image's credit, see content_rect.py), replacing any
+# earlier pyramid of that name only once the new one is complete. Tiles are
+# 512 px JPEGs at quality 92 without chroma subsampling, which keeps single-pixel
+# stars their colour. vips streams the source, so even a 4 GB image needs well
+# under 1 GB of memory.
+set -euo pipefail
+
+src=${1:?usage: make-tiles <image> [name]}
+for tool in vips python3; do
+  command -v "$tool" >/dev/null || { echo "Needs $tool (vips is the package libvips: omarchy pkg add libvips)." >&2; exit 1; }
+done
+[[ -r $src ]] || { echo "Cannot read $src" >&2; exit 1; }
+name=${2:-$(basename "${src%.*}")}
+[[ $name =~ ^[A-Za-z0-9._-]+$ && $name != .* ]] || { echo "Name must be letters, digits, dot, dash or underscore: $name" >&2; exit 1; }
+out="$HOME/.local/share/omadrift"
+mkdir -p "$out"
+
+work=$(mktemp -d "$out/.tiles.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+vips dzsave "$src" "$work/$name" --layout dz --tile-size 512 --overlap 0 --keep none \
+  --suffix '.jpg[Q=92,subsample-mode=off,optimize-coding]' 2> >(grep -v openslide >&2)
+
+# Where the drift may go without sliding onto the image's empty borders, and
+# the credit line the image carries, for the menu. Worked out before anything
+# is replaced.
+python3 -I "$(dirname "$(realpath "$0")")/content_rect.py" "$work/$name.dzi" "$src" | sed "s|$work/|$out/|"
+
+# The old pyramid steps aside and the new one steps in, the .dzi last, so a
+# running drift never finds a pyramid half there. The trap clears the old one.
+mkdir "$work/old"
+for item in "$name.dzi" "${name}_files" "$name.drift.json"; do
+  if [[ -e $out/$item ]]; then mv "$out/$item" "$work/old/"; fi
+done
+mv "$work/${name}_files" "$out/"
+mv "$work/$name.drift.json" "$out/"
+mv "$work/$name.dzi" "$out/"
+echo "$out/$name.dzi ($(du -sh "$out/${name}_files" | cut -f1))"

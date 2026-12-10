@@ -1,0 +1,77 @@
+{
+  "about": "Roman Space Telescope first images (released 2026-12-07), as published by STScI. tools/make-photos turns these into the stills Omadrift can show on screens that don't drift.",
+  "photos": [
+    {
+      "name": "gum31",
+      "title": "Carina Nebula and Gum 31",
+      "credit": "NASA, STScI, Caltech/IPAC",
+      "processing": "Joseph DePasquale (STScI), Alyssa Pagan (STScI), Robert L. Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA-GSFC)",
+      "page": "https://www.stsci.edu/contents/media/images/01M8PNH1R695ME1QFH6XFKF164",
+      "url": "https://stsci-opo.org/STScI-01M8Y0FMB31CEVSFH90MMH5F5Y.jpeg",
+      "size": [
+        9811,
+        6936
+      ]
+    },
+    {
+      "name": "orion",
+      "title": "Orion Nebula",
+      "credit": "NASA, STScI, Caltech/IPAC",
+      "processing": "Joseph DePasquale (STScI), Robert L. Hurt (Caltech/IPAC), Alyssa Pagan (STScI), Dario Fadda (STScI), Maxime Rizzo (NASA-GSFC)",
+      "page": "https://www.stsci.edu/contents/media/images/01M8PTXZE1G93VD0VKC93WE705",
+      "url": "https://stsci-opo.org/STScI-01M8YFJNTF8Q8FD85AY3X0C37B.jpeg",
+      "size": [
+        6457,
+        5909
+      ]
+    },
+    {
+      "name": "galactic-center",
+      "title": "Centre of the Milky Way",
+      "credit": "NASA, STScI, Caltech/IPAC",
+      "processing": "Alyssa Pagan (STScI), Joseph DePasquale (STScI), Robert L. Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA-GSFC)",
+      "page": "https://www.stsci.edu/contents/media/images/01M8PYYY8JHFNCGTSHXPYW0YYF",
+      "url": "https://stsci-opo.org/STScI-01M8YK05VVEXN9XV1QZFZVSYWN.jpeg",
+      "size": [
+        10861,
+        12935
+      ]
+    },
+    {
+      "name": "lmc",
+      "title": "Large Magellanic Cloud",
+      "credit": "NASA, STScI, Caltech/IPAC",
+      "processing": "Alyssa Pagan (STScI), Joseph DePasquale (STScI), Robert L. Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA-GSFC), Rachel Akeson (Caltech/IPAC), Andrea Bellini (STScI)",
+      "page": "https://www.stsci.edu/contents/media/images/01M8PM9JKER78TDVV13JWZ9ATC",
+      "url": "https://stsci-opo.org/STScI-01M8XVBF8NNPZAAS10V62DFQ7D.jpeg",
+      "size": [
+        11351,
+        5649
+      ]
+    },
+    {
+      "name": "fornax-a",
+      "title": "Fornax A",
+      "credit": "NASA, STScI, Caltech/IPAC",
+      "processing": "Alyssa Pagan (STScI), Joseph DePasquale (STScI), Robert L. Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA-GSFC)",
+      "page": "https://www.stsci.edu/contents/media/images/01M8PPJS9E6ZSF1JZAN96VHMBM",
+      "url": "https://stsci-opo.org/STScI-01M8Y8CF3TAWK6VX4W91V3JJXB.jpg",
+      "size": [
+        7159,
+        3322
+      ]
+    },
+    {
+      "name": "abell-3128",
+      "title": "Galaxy cluster Abell 3128",
+      "credit": "NASA, Caltech/IPAC, STScI",
+      "processing": "Robert L. Hurt (Caltech/IPAC), Alyssa Pagan (STScI), Joseph DePasquale (STScI), Dario Fadda (STScI), Vihang Mehta (Caltech/IPAC), Maxime Rizzo (NASA-GSFC)",
+      "page": "https://www.stsci.edu/contents/media/images/01M8PR7VW15VN734N59F9GHHET",
+      "url": "https://stsci-opo.org/STScI-01M8YF4V4AF8AGMDPWAYWTQMS3.jpg",
+      "size": [
+        7159,
+        3322
+      ]
+    }
+  ]
+}

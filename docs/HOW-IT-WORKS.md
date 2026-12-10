@@ -1,0 +1,334 @@
+# How Omadrift works
+
+Omarchy shell service `mr-bad-look.omadrift`. It pans very slowly and smoothly across an image far
+larger than the screen, such as STScI's 45680×28406 Gum 31 print TIFF (2.2 GB on disk,
+3.9 GB decoded), without ever loading the image whole.
+
+## How it stays cheap
+
+- **Tiles, not the image.** `make-tiles` cuts the image once into a Deep Zoom pyramid of
+  512 px JPEGs (`vips dzsave`, about 11 s and 680 MB of memory for the Gum 31 TIFF; 600 MB
+  on disk). The shell decodes only the tiles under the screen, a screenful plus one row
+  and column: 35 tiles, about 35 MB, on a 2880×1920 panel. Decoding the TIFF itself would
+  take 3.9 GB, and no GPU accepts a texture that size anyway.
+- **One cheap pass per frame.** The tiles are drawn once, pixel for pixel, into an
+  offscreen texture, and a single full-screen pass (`drift.frag`) samples it at the view's
+  position, by fractions of a pixel. Everything that pass would have to work out per pixel
+  is done ahead, when the tiles in view change (every few minutes): the base is kept with
+  its blacks already deepened and in linear light, as half floats (`prep.frag`), so one
+  read with the GPU's own filter is the whole blend, the same blend the pass used to do by
+  hand with four reads and a dozen `pow` calls.
+- **Stars only where there are stars.** The star bands are black almost everywhere. A
+  small map says which 16 px blocks of each band hold any light (`occupancy.frag`), and
+  the vertex shader (`drift.vert`), run over the screen as a mesh of 16 px cells, marks
+  which bands are near each cell. Pixels elsewhere never touch a band. The nebula's relief
+  takes its three settling steps at the mesh's corners too, and one per pixel.
+- **60 frames a second, not more unless asked.** Redraws are in step with the display's
+  frames. On a 120 Hz display the default draws every other frame, on a steady beat
+  (`drift status` reports the pacing); `quality: full` draws every frame.
+- **Or only as often as it moves.** The cost goes almost exactly with the number of
+  redraws, and a slow drift doesn't need 60 of them a second. `quality: efficient` redraws
+  just often enough that the fastest thing on screen moves a third of a pixel between
+  redraws, 20 to 60 times a second: at 2 px/s with depth that is 40, and flat it is 20.
+  `light` does the same with one layer.
+- **One sum a frame.** Where the view is, the camera's loop and dolly, and where each
+  layer's texture sits are worked out in one call a redraw and handed to the pass as three
+  values. As a chain of bindings, a value per plane, the same sums took 15% of a processor
+  core with depth on; now 4%, the same as flat.
+- **Nothing drawn underneath.** The window is opaque and says so, so the compositor
+  skips the stock wallpaper's layers under it, and a video wallpaper playing there (OWE)
+  is paused while the drift shows (`owe pause`, undone when the drift goes; a pause you
+  made by hand is left alone).
+- **One thing that must not be done.** Qt Quick follows every update of an offscreen
+  texture with a second, identical frame. So nothing may be redrawn offscreen per frame:
+  a per-frame mask texture, or drawing at half resolution and scaling up, each doubled
+  the cost here.
+- **Still when unseen.** While a tiled or fullscreen window covers the workspace, the view
+  stops and costs nothing. It carries on from the same spot when the desktop shows again,
+  and its place is saved in `~/.local/state/omadrift-clock.json`, so restarts don't make
+  it jump either.
+- **Never onto black.** `content_rect.py` (run by `make-tiles`) finds the largest rectangle
+  of the image with no empty border, and the path stays inside it. For Gum 31 that keeps
+  77% of the image and avoids the mosaic's jagged black notches.
+
+Measured on one laptop (AMD integrated graphics, Radeon 890M, 2880×1920 at 120 Hz) with
+`bench.py`, which samples the kernel's per-process GPU time, the GPU's clock and the
+laptop's power draw while a setting is applied, and puts the settings back. "GPU busy" is
+what a monitor shows; the GPU runs at a fraction of its clock at this load, so the same
+work at full clock is the second figure.
+
+With the desktop in view, on battery, at 2 px/s (the fastest stars at 12 px/s):
+
+| | redraws | GPU busy | at full clock | laptop draw | above still | shell CPU |
+|---|---|---|---|---|---|---|
+| the drift held still | none | 2% | 0.5% | 4.0 W | | 1% of a core |
+| `light`, or `efficient` flat | 20 a second | 10% | 2.5% | 4.3 W | 0.3 W | 7% |
+| `efficient`, depth | 40 | 18% | 4.4% | 4.7 W | 0.7 W | 9% |
+| `balanced` (default), flat | 60 | 23% | 6.0% | 5.1 W | 1.1 W | 9% |
+| `balanced` (default), depth | 60 | 26% | 6.9% | 5.4 W | 1.4 W | 10% |
+| `full`, depth | 120 | 33% | 9.1% | 6.7 W | 2.7 W | 11% |
+
+Kept moving under a tiled window (`behindWindows`), on mains, before `efficient` and the
+one sum a frame: the worst case, since the compositor then redraws the windows on top of
+every frame as well.
+
+| | GPU busy | at full clock | laptop draw | shell CPU |
+|---|---|---|---|---|
+| the drift held still | 7% | 2% | 5.5 W | 1% of a core |
+| drift off, the looping video wallpaper playing | 24% | 11% | 9.8 W | 1% |
+| `light`: 60 fps, one layer | 24% | 11% | 10.2 W | 6% |
+| `balanced` (default): 60 fps, depth | 27% | 13% | 11.2 W | 9% |
+| `full`: 120 fps, depth | 32% | 18% | 13.7 W | 12% |
+| before this work: 120 fps, depth, video playing underneath | 51% | | 23.0 W | 14% |
+
+So in that worst case it costs about what the video wallpaper it replaces does, and under
+half of what it did; counted from the still desktop, 5.7 W where it was 17.5 W. In view,
+where it normally runs, it is 1.4 W above the still desktop at 60 redraws a second, and
+the cost follows the redraws: one pass here and one in the compositor for each, the two
+about equal. That is why `efficient` halves it. The new pass was compared with the old on
+the same frozen view: of 1.96 million pixels none differs by more than 4 levels in 255,
+and 168 by more than 1; the one sum a frame changed no pixel by more than 1.
+
+Covered by a window and not told to keep moving, it stops and costs nothing. Deeper blacks
+add nothing measurable. Memory: `light` holds about 40 MB more in the shell than no drift
+at all; depth, with seven star bands each needing its own tiles and a screen-sized
+texture, about 200 MB, and some 450 to 650 MB of the GPU's share of memory.
+
+## Depth and blacks
+
+**Depth** gives the picture real depth: stars sit at their catalogued distances
+(estimates, each with a wide margin), as in
+astronomers' own parallax tools ([starfield3d](https://github.com/km6am/starfield3d),
+DeepParallax), not a guess from a picture-trained depth model. (DeepParallax's own docs
+say AI depth "rarely yields good results in deep-sky images".)
+
+The pan is taken as the camera travelling sideways past the nebula, and everything moves
+as perspective says it would. Something at distance Z slides across the view Zn / Z times
+as fast as the nebula at Zn, so against the nebula it moves at **Zn / Z - 1 times the
+pan**: a star at half the nebula's distance at the pan's own speed again, one at twice its
+distance lagging at half of it. Sideways travel changes nothing's size or brightness. At
+Gum 31's 2,300 pc an image pixel is 253 AU and a 2,880 px screen spans 11.5 light-years
+of nebula at full detail (at the default half zoom, 506 AU and 23 light-years). `depth` exaggerates the whole thing: 1 is true, 1.5 and 2.5 the menu's Deeper and
+Deepest. A small camera loop (60 s) and dolly (97 s) on top keep the layers moving
+against each other when the view holds still; neither adds to the pan, so the crossing
+time stays what speed and zoom make it.
+
+- **Stars** found in the image itself, by shape (`detect_stars.py`), move only where a
+  Gaia star sits on the peak and its distance is sure enough: each takes the end of its
+  distance range nearer the nebula, so it moves only as fast as Gaia is sure of, and not
+  at all if its range spans the nebula's distance, or if it is within about 5% of it.
+  Stars Gaia can't see through the dust stay too, and so do the largest stars, whose
+  halos are too big to lift out cleanly. The rest go into seven bands by rate (each star
+  in a band moves at the band's median), from behind the nebula to the nearest, which
+  are capped at 6 (about 330 pc), so they glide rather than streak. Because the travel
+  goes on, stars come loose from where they were photographed: each band sits where it
+  was photographed when the view is at the middle of its range, slides on from there,
+  and wraps around the image.
+- **The nebula** is the reference, at the distance in the image's AVM metadata (7,500
+  light-years for Gum 31). A soft relief map, darker dust nearer and glowing gas farther
+  (dark nebulae are dust in front of the light they block), gives it perspective about the
+  screen's centre: its nearer parts are seen slightly magnified and pass a little faster,
+  as if it were about 60 pc deep, a few times its real depth, since true depth would not
+  show. The magnification is fixed to the screen rather than built up over the travel,
+  so the nebula never tears.
+- **Dust** hides what is behind it. Where dust is thick, fewer background stars shine
+  through, so counting the 2.1 million detected stars gives a map of how much light gets
+  through (star counts are the oldest way of mapping dust). A star behind the nebula is
+  dimmed by the dust where it is now against the dust it was photographed through:
+  sliding behind a dark lane it fades, and comes back on the other side.
+
+Finding the stars: every local peak of the light above the sky, at half size, is judged
+by shape, not just brightness. A star is concentrated (much brighter at its peak than a
+few pixels out), round (it curves down equally in every direction, where a filament or
+cloud edge doesn't), symmetric, and as narrow as the telescope's star image; bright stars
+may be broader if round and symmetric, and saturated ones are recognised by their flat
+tops. Each star's
+footprint comes from a median profile around it, so a neighbour in the ring doesn't
+stretch it, kept short of the next comparable star, and neighbours that stay put are cut
+back out of a moving star's halo, so a cluster no longer travels with its brightest
+member. Spikes go along only where a star has its own: one that fades away from the star,
+not a brighter star's spike passing through.
+
+Building it, once:
+
+```bash
+tools/star_depths.py fetch ~/Pictures/Full-Res-For-Print.tif ~/.local/share/omadrift/gum31-gaia.csv
+tools/star_depths.py check ~/.local/share/omadrift/gum31-gaia.csv ~/.local/share/omadrift/gum31.dzi
+tools/make-layers ~/Pictures/Full-Res-For-Print.tif gum31
+```
+
+`fetch` reads the image's sky position from its AVM tags (no plate solving needed) and
+asks the Gaia archive for every star down to magnitude 19 in overlapping patches, about
+five minutes when the archive is quiet (it has busy spells; the script retries with
+back-off); only the field's public coordinates are sent. Distance ranges come from the
+Bailer-Jones catalogue where the fetch includes them, otherwise from each parallax's own
+precision. `check` confirms the stars
+land on the image's stars. `make-layers` (about 25 minutes, most of it judging peaks, which
+`REUSE_DETECTION=1` skips by taking the stars found last time; 60 GB of scratch in
+`~/.cache` while it runs; the moving stars' masks are drawn as SVG in 2048 px strips,
+since one file of the whole image takes the renderer most of an hour) separates starlight
+from the nebula: it
+estimates the sky behind the stars at quarter size (the 35th percentile over a 68 px
+window) and takes what stands clearly above it. Then it cuts each plane's stars out by
+their measured footprints, with rays along the twelve diffraction-spike directions (six
+lines from the mosaic's two roll angles, measured from isolated bright stars) where a star
+has spikes, a quarter longer and a little wider than measured, so all of each spike
+travels with its star; fainter stars the rays pass over are cut back out and stay.
+
+What a star leaves behind is sky. Under its whole mask, and along each of its own spikes
+to 1.6 times the measured length (measuring stops short of the faint tail), the base takes
+the sky's own texture from about 450 px away: detail above the sky estimate there, laid on
+the sky estimate here. Each pixel takes it from whichever of four directions between the
+spike lines has the least starlight, so it brings grain rather than pieces of halos and
+spikes, and what bright points remain are clipped. The extended tails only clear the base;
+the star carries just its measured spikes. Directions that weren't measured are left alone,
+since every spike in the mosaic lies on the same six lines and an unmeasured direction is
+often one where another star's spike crosses: clearing it cut that spike into dashes. For
+the same reason a moving star leaves alone any spike along a line that carries another
+star's spike through it (found from every star's measured spikes), and any spike measured
+far longer than its others (more than three times its median), which has run along such a
+line. The two can't be told apart there, and the moving star's short stub just blends into
+the longer line, where a gap in it would show. A star tangled with a comparably bright neighbour, halos
+overlapping, stays put, since lifting one out leaves half of the other. So the place a star
+moved from has the same grain as the sky around it. A flat fill there showed as a pale
+disc, and any part of the star left in place as a ghost with spikes. A star plane is
+mostly black, so only its tiles with stars are written,
+listed in `<name>-<band>.tiles.json`. Without `gum31-gaia.csv`, every star goes in one
+plane floating in front.
+
+For Gum 31 that finds 2.1 million stars among 2.4 million peaks; Gaia sits on 19,160 of
+them, about 16,000 are sure enough to move, and 6,353 of those are tangled with a
+neighbour and stay put, which leaves 9,598 moving. Their bands, with each band's median
+rate:
+
+| band | stars | rate | at speed 4, against the nebula |
+|---|---|---|---|
+| behind-far | 1,066 | -0.33 | lags 1.3 px/s |
+| behind | 2,383 | -0.13 | lags 0.5 px/s |
+| front | 1,142 | +0.10 | 0.4 px/s |
+| front-2 | 1,739 | +0.26 | 1 px/s |
+| front-3 | 1,819 | +0.61 | 2.4 px/s |
+| near | 1,029 | +1.42 | 5.7 px/s |
+| nearest | 420 | +3.63 | 15 px/s |
+
+times the exaggeration (1.5 at Deeper). 373,607 neighbours of moving stars are cut out of
+their halos and stay put. The dust map finds about 30% of the field clear.
+
+**Blacks** deepens the dark sky without flattening the image: each pixel is scaled by its
+own brightness to the power `blacks`, so the brightest channel `m` becomes `m^(1+blacks)`.
+White stays white and nothing clips, and the channels keep their ratios, so stars and
+nebula keep their colour and only the shadows sink. At `0.3` a typical patch of sky (16%
+grey) drops to 58% of its brightness, at `0.6` to 33%, at `1` to 16%. It needs no new
+tiles and can be changed freely.
+
+## Install
+
+The [README](../README.md) has the two commands. `omarchy plugin add` clones this
+repository into `~/.config/omarchy/plugins/mr-bad-look.omadrift`: the repository is the plugin,
+with its shaders already compiled (`*.qsb`), so nothing is built on the user's machine.
+`setup` fetches the tiles, which are far too big for git, from a release.
+
+The tiles come as two archives. `omadrift-gum31-standard.tar` holds every pyramid without
+its finest level, and a small `gum31.pack.json` saying which level it stops at; the
+service reads that and never zooms past it, and the menu greys out "Full detail".
+`omadrift-gum31-full.tar` holds the finest level of each pyramid, and `setup --full`
+rewrites `gum31.pack.json` once it is unpacked. `setup` finds the release beside the
+repository the plugin was cloned from (`OMADRIFT_TILES_URL` names another place, which
+may be a `file://` folder), resumes a download that was cut short, and unpacks an archive
+only if it matches the SHA-256 in `tiles/gum31.sha256`. `tools/pack-tiles` makes both
+archives and that file.
+
+The drift's own layer sits in front of the stock wallpaper's. Both are on the background
+layer, and whichever was mapped last draws on top; Omarchy re-maps the stock one around
+videos and intros, so the drift's is pinned in front with a Hyprland layer rule
+(`order = -1`; a lower order is nearer the front). The service gives that rule to the
+running Hyprland with `hyprctl eval` before it creates its windows, and again whenever
+Hyprland re-reads its config, which forgets it. Nothing is written to the user's config.
+The drift's window is opaque and appears only once its first screenful has decoded, and
+the compositor fades it in. After `omarchy plugin update`, run `omarchy restart shell`,
+since hot reload keeps the old QML.
+
+The stock wallpaper stays underneath, a video one paused while it is hidden. The lock
+screen keeps showing it, double-clicking the desktop still opens the picker, and turning
+the drift off reveals it again.
+
+## Bar button
+
+The plugin's button (󰧸, `BarWidget.qml`) is dim when the drift is off. Left-click turns
+the drift on or off; off shows the still wallpaper and frees the tiles. Right-click opens
+speed, depth, zoom, blacks and quality (and, with several monitors, which of them drift),
+laid out like the other bar panels, with what the drift is doing now at the top and the
+plugin's name and the image's title and credit at the foot. Every row has a tooltip; with
+the keyboard, the foot says what the cursor's row does. Until the tiles are fetched the
+menu says so and gives the `setup` command. `omarchy-shell omadrift.menu toggle` opens the
+menu too, for a key binding.
+
+`DriftState.qml` reads and edits the settings file; `DriftMenu.qml` is the panel. Without
+a settings file the service runs on its defaults, and the first change made in the menu
+writes one.
+
+## Settings
+
+`~/.config/omadrift/config.json`, followed live:
+
+| key | default | |
+|---|---|---|
+| `enabled` | `true` | false shows the still wallpaper and frees the tiles |
+| `source` | `~/.local/share/omadrift/gum31.dzi` | pyramid from `make-tiles` |
+| `zoom` | `0.5` | 0.5 = half resolution, 1 = full (a smaller patch of sky in finer detail), …; never below 1/16 |
+| `speed` | `2` | fastest the view moves, in screen pixels per second; 0 holds it still (depth, if on, keeps moving) |
+| `quality` | `balanced` | `full` every frame the display shows; `balanced` 60 a second, the same picture; `efficient` as often as the motion needs, 20 to 60 a second; `light` the same and one layer, whatever `depth` says |
+| `paused` | `false` | hold everything still (as `drift pause`, but kept across restarts) |
+| `pauseVideoWallpaper` | `true` | pause a video wallpaper (OWE) hidden under the drift while it shows |
+| `behindWindows` | `false` | keep drifting under tiled windows too |
+| `depth` | `1` | how much to exaggerate real perspective: 1 true, 0 flat (menu: 1, 1.5, 2.5); flat without the layers from `make-layers`. Values above 4, from older versions, count as 1.5 |
+| `blacks` | `0` | deepens the blacks: 0.3 a little, 1 a lot |
+| `screens` | all | names of the monitors that drift, e.g. `["DP-1"]`; unset or empty, or with none of them connected, every monitor drifts |
+| `elsewhere` | `wallpaper` | what the other monitors show: `wallpaper` leaves the usual one, `glow` a soft blur of the image's colours, `photo` a still |
+| `photo` | first | which still, by name from `photos/index.json` beside the tiles (`gum31`, `orion`, `galactic-center`, `lmc`, `fornax-a`, `abell-3128`) |
+
+**Several monitors.** The menu shows a Screens section when more than one monitor is
+connected: each row switches that monitor's drift on or off, and one always stays on. A
+monitor that doesn't drift costs nothing: with `wallpaper` Omadrift draws nothing there
+(a video wallpaper keeps playing on it), and `glow` and `photo` are one still picture in
+a window of their own, drawn once. The glow is the image's smallest whole tile, cut to
+the picture inside the mosaic's border, blurred and dimmed. The photos come with `setup`
+(`tools/make-photos` builds the archive from the addresses in `photos/sources.json`).
+This part has only been tried with a simulated second screen.
+
+The figures the menu shows beside each choice, and the distances behind the depth, are
+approximations: good enough to choose by, not to quote.
+
+When a window covers the desktop, or the drift is paused, the view eases to a stop over
+1.5 seconds and eases away again afterwards, rather than cutting off.
+
+Changing the image, the zoom, or depth between flat and on reloads every tile in view.
+The screen keeps the picture it had until the new tiles have decoded, then fades to them,
+rather than showing black in between.
+
+Each axis crosses at a steady speed and eases through the turn at each edge over the
+last few minutes, like a ball rolling between soft walls. At half resolution and 2 px/s,
+crossing Gum 31 once takes about 2.4 hours. The vertical axis runs slower by the plastic
+number, an irrational ratio, so the path never repeats.
+
+## Controls
+
+```bash
+omarchy-shell omadrift status    # where it is, what it has loaded, whether it is moving
+omarchy-shell omadrift pause     # hold still until resume (not saved across restarts)
+omarchy-shell omadrift resume
+omarchy-shell omadrift toggle
+```
+
+## Tests
+
+```bash
+node tools/test_drift.cjs
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+And what it costs, on the machine itself (see the script's header):
+
+```bash
+tools/bench.py "balanced" '{"enabled": true, "behindWindows": true}'
+```

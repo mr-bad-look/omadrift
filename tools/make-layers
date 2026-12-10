@@ -1,0 +1,290 @@
+#!/bin/bash
+# Split a large image into layers for the drift's depth effect, and cut each
+# into a tile pyramid beside the plain one:
+#   tools/make-layers <image> [name]
+#
+# Writes into ~/.local/share/omadrift:
+#   <name>-base     the nebula, with the stars that sit at its own distance
+#   <name>-<plane>  stars at other distances, one pyramid per band of speeds,
+#                   blank tiles left out (<name>-<plane>.tiles.json lists the rest)
+#   <name>-relief.png  a soft depth map of the nebula, 1/16 size
+#   <name>-dust.png    how much light the dust lets through, from star counts, 1/64 size
+#   <name>-depth.json  which layers there are and how fast each one moves
+# With depth off the plain pyramid is drawn, so nothing changes; under each
+# moving star the base holds sky texture rather than the star, so wherever the
+# star goes its old place looks like the sky around it.
+#
+# Star distances come from <name>-gaia.csv, written by
+#   tools/star_depths.py fetch <image> ~/.local/share/omadrift/<name>-gaia.csv
+# which needs the image's AVM sky position and asks ESA's Gaia archive. The
+# image's own stars are found by shape (detect_stars.py: concentrated, round,
+# symmetric, the right width), each with its own footprint; a star moves only
+# where Gaia has a star on its peak with a distance sure enough, into the band
+# of its real sideways-travel speed against the nebula (see star_depths.py
+# planes). Without the Gaia file every star goes in one plane that floats in
+# front.
+#
+# REUSE_DETECTION=1 takes the stars found last time (<name>-detected.csv)
+# rather than judging every peak again, which is most of the time taken.
+#
+# How stars are separated: the sky behind them is estimated at quarter size
+# (the 35th percentile over a 68 px window, softened); whatever stands clearly
+# above it, through a mask grown and feathered to take halos and spikes along,
+# is starlight. The relief map treats dark dust as nearer than glowing gas,
+# which is how dark nebulae are seen: dust lies in front of the light it blocks.
+#
+# Needs only vips and python3. Takes a few minutes and about 60 GB of scratch
+# space in ~/.cache/omadrift-work for a 45680x28406 image, removed at the end.
+set -euo pipefail
+
+src=${1:?usage: make-layers <image> [name]}
+[[ -r $src ]] || { echo "Cannot read $src" >&2; exit 1; }
+for tool in vips vipsheader python3; do
+  command -v "$tool" >/dev/null || { echo "Needs $tool (vips is the package libvips: omarchy pkg add libvips)." >&2; exit 1; }
+done
+name=${2:-$(basename "${src%.*}")}
+[[ $name =~ ^[A-Za-z0-9._-]+$ && $name != .* ]] || { echo "Name must be letters, digits, dot, dash or underscore: $name" >&2; exit 1; }
+src=$(realpath "$src")
+here=$(dirname "$(realpath "$0")")
+out="$HOME/.local/share/omadrift"
+work="$HOME/.cache/omadrift-work/$name"
+mkdir -p "$out" "$work"
+cd "$work"
+
+q() { vips "$@" 2> >(grep -v openslide >&2); }
+step() { printf '%s  %s\n' "$(date +%T)" "$*"; }
+W=$(vipsheader -f width "$src" 2>/dev/null) && H=$(vipsheader -f height "$src" 2>/dev/null) \
+  || { echo "vips cannot read $src as an image" >&2; exit 1; }
+# The thresholds that tell stars from sky are for 8-bit colour.
+bands=$(vipsheader -f bands "$src" 2>/dev/null) && format=$(vipsheader -f format "$src" 2>/dev/null) || bands=
+if [[ $bands != 3 || ${format,,} != *uchar* ]]; then
+  echo "make-layers needs an 8-bit RGB image; $src has ${bands:-?} bands of ${format:-?}." >&2
+  echo "Convert it first, for example: vips colourspace <image> rgb8.tif srgb (and flatten any transparency)." >&2
+  exit 1
+fi
+
+# Every scratch file, by name, for the cleanup at the end.
+scratch=(in.v s.v p.v bs.v bu.v bg.v d.v dl.v m0.v m1.v m.v sm.v stars.v nl.v nebula.v
+         labels4.v labels.v sum.v sum2.v bl.v base.v dh.v D.v Dm.v eq.v hi.v pk.v D.raw P.raw detected.csv
+         any.v anyq.v anyd.v wq.v swq.v n1.v d1.v n2.v d2.v d1s.v d2s.v f1.v f2.v near1.v near2.v f2b.v fq.v fu.v fill.v above.v light.v
+         r1.v r2.v r2m.v r3.v relief.png planes.svg depth.json dust.pgm dust.png tiles.json
+         t1.v t2.v t3.v t4.v n1.v n2.v n3.v n4.v s12.v t12.v n12.v s34.v t34.v n34.v sel.v
+         tex.v texc.v fillt.v anyf.v)
+for n in 1 2 3 4 5 6 7 8; do scratch+=("mask$n.v" "feather$n.v" "prod$n.v" "plane$n.v"); done
+scratch+=(labs.v)
+for ((k = 0; k < 32; k++)); do kk=$(printf %02d "$k"); scratch+=("planes-$kk.svg" "lab4-$kk.v" "lab-$kk.v"); done
+# The folder a pyramid is built in before it replaces the last one.
+tiling=
+cleanup() {
+  for f in "${scratch[@]}"; do rm -f "$work/$f"; done; rmdir "$work" 2>/dev/null || true
+  if [[ -n $tiling && -d $tiling ]]; then rm -rf -- "$tiling"; fi
+}
+trap cleanup EXIT
+
+step "decoding $src once"
+q copy "$src" in.v
+
+step "sky behind the stars"
+q shrink in.v s.v 4 4
+q rank s.v p.v 17 17 101                 # 35th percentile of 17x17
+q gaussblur p.v bs.v 2
+q resize bs.v bu.v 4 --kernel linear
+q embed bu.v bg.v 0 0 "$W" "$H" --extend copy
+
+step "star mask"
+q subtract in.v bg.v d.v                 # signed detail above the sky
+q bandmean d.v dl.v
+q linear --uchar -- dl.v m0.v 21.25 -85  # 0 at 4 and below, 255 at 16 and above
+q rank m0.v m1.v 5 5 24                  # grow, so halos and spikes go along
+q gaussblur m1.v m.v 2                   # and feather
+
+step "splitting stars from the nebula"
+q multiply d.v m.v sm.v
+q linear --uchar -- sm.v stars.v 0.003921568627 0
+q subtract in.v stars.v nl.v
+q cast nl.v nebula.v uchar
+
+# Planes: (name, label) pairs from star_depths.py, or one plane of every star.
+declare -a plane_names=() plane_labels=()
+if [[ -f $out/$name-gaia.csv ]]; then
+  if [[ ${REUSE_DETECTION:-} == 1 && -s $out/$name-detected.csv ]]; then
+    step "reusing the stars found last time ($out/$name-detected.csv)"
+    cp "$out/$name-detected.csv" detected.csv
+  else
+    step "finding the individual stars, by shape"
+    # The light above the sky at half size, and its local peaks, for
+    # detect_stars.py: which peaks are stars, and each one's footprint.
+    q shrink dl.v dh.v 2 2
+    q linear --uchar dh.v D.v 1 0
+    q rank D.v Dm.v 5 5 24
+    q relational D.v Dm.v eq.v equal
+    q relational_const D.v hi.v moreeq 10
+    q boolean eq.v hi.v pk.v and
+    q rawsave D.v D.raw
+    q rawsave pk.v P.raw
+    python3 -I "$here/detect_stars.py" detect D.raw P.raw \
+      "$(vipsheader -f width D.v 2>/dev/null)" "$(vipsheader -f height D.v 2>/dev/null)" detected.csv
+    cp detected.csv "$out/$name-detected.csv"
+  fi
+  step "dust map from star counts"
+  python3 -I "$here/star_depths.py" dust detected.csv "$W" "$H" dust.pgm
+  q copy dust.pgm dust.png
+  step "sorting stars into bands by their real speed against the nebula"
+  python3 -I "$here/star_depths.py" planes "$src" "$out/$name-gaia.csv" detected.csv "$work/$name"
+  mv "$work/$name-depth.json" depth.json
+  nbands=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["svg_bands"])' depth.json)
+  while read -r pname plabel; do plane_names+=("$pname"); plane_labels+=("$plabel"); done < <(
+    python3 -I -c 'import json,sys; [print(p["name"], p["label"]) for p in json.load(open(sys.argv[1]))["planes"] if p["stars"] > 0]' depth.json)
+  # The masks, strip by strip, stacked into one label image.
+  strips=()
+  for ((k = 0; k < nbands; k++)); do
+    kk=$(printf %02d "$k")
+    mv "$work/$name-planes-$kk.svg" "planes-$kk.svg"
+    q svgload "planes-$kk.svg" "lab4-$kk.v" --unlimited
+    q extract_band "lab4-$kk.v" "lab-$kk.v" 0
+    strips+=("lab-$kk.v")
+  done
+  q arrayjoin "${strips[*]}" labs.v --across 1   # pads the short last strip to full height
+  q crop labs.v labels.v 0 0 "$W" "$H"
+  for i in "${!plane_names[@]}"; do
+    n=$((i + 1))
+    q relational_const labels.v "mask$n.v" equal "${plane_labels[$i]}"
+    q gaussblur "mask$n.v" "feather$n.v" 1.2
+  done
+
+  # What a star leaves behind when its plane moves away must look like its
+  # surroundings, not like the darker sky estimate: so the light under each
+  # star is filled in from around it (an average that leaves the stars out,
+  # at quarter size, wider where the hole is wide), and the planes take only
+  # the light above that.
+  step "filling in behind the stars"
+  q relational_const labels.v any.v more 0
+  q shrink any.v anyq.v 4 4
+  q rank anyq.v anyd.v 5 5 24
+  q linear --uchar -- anyd.v wq.v -1 255           # 255 where no star, 0 under one
+  q multiply s.v wq.v swq.v
+  q gaussblur swq.v n1.v 6; q gaussblur wq.v d1.v 6
+  q gaussblur swq.v n2.v 24; q gaussblur wq.v d2.v 24
+  q linear d1.v d1s.v 1 0.001; q linear d2.v d2s.v 1 0.001
+  q divide n1.v d1s.v f1.v; q divide n2.v d2s.v f2.v
+  q relational_const d1.v near1.v more 60; q relational_const d2.v near2.v more 8
+  q ifthenelse near2.v f2.v bs.v f2b.v            # very wide holes fall back to the sky estimate
+  q ifthenelse near1.v f1.v f2b.v fq.v
+  q resize fq.v fu.v 4 --kernel linear
+  q embed fu.v fill.v 0 0 "$W" "$H" --extend copy
+  q subtract in.v fill.v above.v
+  q linear --uchar -- above.v light.v 1 -6         # starlight clearly above its surroundings
+
+  first=1
+  for i in "${!plane_names[@]}"; do
+    n=$((i + 1))
+    q multiply light.v "feather$n.v" "prod$n.v"
+    q linear --uchar -- "prod$n.v" "plane$n.v" 0.003921568627 0
+    first=0
+  done
+  # The base: the image, but under every moving star's mask what that star
+  # leaves behind when its band slides away, which must look like the sky
+  # around it, grain and faint stars included. A smooth fill shows as a
+  # pale disc, and any of the star left in place as a ghost with spikes. So
+  # the whole mask, and the base along every direction the star's spikes may
+  # reach, takes the sky's own texture from about 450 px away: its detail
+  # above the sky estimate there, laid on the sky estimate here. Of four
+  # directions, each between the spike lines, each pixel takes the one with
+  # the least starlight there (the star mask), so it brings grain rather than
+  # pieces of halos and spikes; what bright points remain are clipped.
+  if (( first )); then q copy in.v base.v
+  else
+    shift() { q embed --extend mirror -- "$1" "$2" "$((-$3))" "$((-$4))" "$W" "$H"; }
+    shift d.v t1.v 390 -225; shift m.v n1.v 390 -225
+    shift d.v t2.v -390 225; shift m.v n2.v -390 225
+    shift d.v t3.v 225 390; shift m.v n3.v 225 390
+    shift d.v t4.v -225 -390; shift m.v n4.v -225 -390
+    q relational n1.v n2.v s12.v lesseq; q ifthenelse s12.v t1.v t2.v t12.v; q ifthenelse s12.v n1.v n2.v n12.v
+    q relational n3.v n4.v s34.v lesseq; q ifthenelse s34.v t3.v t4.v t34.v; q ifthenelse s34.v n3.v n4.v n34.v
+    q relational n12.v n34.v sel.v lesseq; q ifthenelse sel.v t12.v t34.v tex.v
+    q clamp tex.v texc.v --min -40 --max 24
+    q add bg.v texc.v fillt.v
+    q gaussblur any.v anyf.v 1.2                    # the masks, feathered like the planes'
+    q ifthenelse anyf.v fillt.v in.v bl.v --blend
+    q cast bl.v base.v uchar
+  fi
+else
+  step "no $name-gaia.csv: one plane of every star, floating in front"
+  printf '{"anchor_pc": 0, "planes": [{"name": "stars", "label": 1, "stars": 1, "rate": 0.3}]}\n' > depth.json
+  plane_names=(stars); plane_labels=(1)
+  q copy stars.v plane1.v
+  q copy nebula.v base.v
+fi
+
+step "relief map of the nebula"
+q shrink nebula.v r1.v 16 16
+q colourspace r1.v r2.v b-w
+q rank r2.v r2m.v 9 9 40                 # a median takes out leftover stars, which would dent it
+q gaussblur r2m.v r3.v 6
+read lo mid hi < <(printf '%s %s %s\n' "$(vips percent r3.v 2)" "$(vips percent r3.v 50)" "$(vips percent r3.v 98)")
+# Brightness to depth: the median sits at the nebula's own distance (128),
+# darker (dust) comes nearer (up to 255), brighter (glowing gas) recedes.
+read a b < <(awk -v lo="$lo" -v mid="$mid" -v hi="$hi" 'BEGIN {
+  span = (hi - mid > mid - lo ? hi - mid : mid - lo); if (span < 1) span = 1
+  printf "%.6f %.6f\n", -127 / span, 128 + 127 * mid / span }')
+q linear --uchar -- r3.v relief.png "$a" "$b"
+
+tile() {  # tile <image> <name-suffix> [sparse]
+  # Sparse: a star plane, black but for its stars. Its all-black tiles are
+  # left out, and <name>-<suffix>.tiles.json says which tiles each level has,
+  # so the drift neither loads nor asks for the rest.
+  local tmp skip=(); tmp=$(mktemp -d "$out/.tiles.XXXXXX"); tiling=$tmp
+  [[ ${3:-} == sparse ]] && skip=(--skip-blanks 0 --background 0)
+  q dzsave "$1" "$tmp/$name-$2" --layout dz --tile-size 512 --overlap 0 --keep none "${skip[@]}" \
+    --suffix '.jpg[Q=92,subsample-mode=off,optimize-coding]'
+  if [[ ${3:-} == sparse ]]; then
+    python3 -I - "$tmp/$name-${2}_files" "$W" "$H" 512 > tiles.json <<'PY'
+import json, math, os, sys
+files, w, h, size = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+top = math.ceil(math.log2(max(w, h)))
+levels = {}
+for level in range(top + 1):
+    shift = 2 ** (top - level)
+    cols, rows = math.ceil(math.ceil(w / shift) / size), math.ceil(math.ceil(h / shift) / size)
+    have = set(os.listdir(os.path.join(files, str(level)))) if os.path.isdir(os.path.join(files, str(level))) else set()
+    levels[str(level)] = "".join("1" if f"{c}_{r}.jpg" in have else "0" for r in range(rows) for c in range(cols))
+json.dump({"tileSize": size, "levels": levels}, sys.stdout)
+print()
+PY
+  fi
+  # The old pyramid steps aside before the new one steps in, the .dzi last.
+  mkdir "$tmp/old"
+  for item in "$name-$2.dzi" "$name-${2}_files"; do
+    if [[ -e $out/$item ]]; then mv "$out/$item" "$tmp/old/"; fi
+  done
+  mv "$tmp/$name-${2}_files" "$out/"
+  mv "$tmp/$name-$2.dzi" "$out/"
+  rm -rf -- "$tmp"; tiling=
+  if [[ ${3:-} == sparse ]]; then cp tiles.json "$out/$name-$2.tiles.json"; else rm -f "$out/$name-$2.tiles.json"; fi
+  echo "  $out/$name-$2.dzi ($(du -sh "$out/$name-${2}_files" | cut -f1))"
+}
+step "tiling"
+tile base.v base
+for i in "${!plane_names[@]}"; do tile "plane$((i + 1)).v" "${plane_names[$i]}" sparse; done
+cp relief.png "$out/$name-relief.png"
+# Without Gaia's stars there is no dust map, and an earlier run's would be stale.
+if [[ -s dust.png ]]; then cp dust.png "$out/$name-dust.png"; else rm -f "$out/$name-dust.png"; fi
+
+python3 -I - "$out/$name-depth.json" "$name" depth.json <<'PY'
+import json, os, sys
+out, name, src = sys.argv[1:4]
+info = json.load(open(src))
+info["base"] = name + "-base"
+# The relief's full range moves like stars at +-rate: 0.012 is as if the
+# nebula were about 60 pc deep, a few times its real depth.
+info["relief"] = {"file": name + "-relief.png", "rate": 0.012}
+if os.path.exists(os.path.join(os.path.dirname(out), name + "-dust.png")):
+    info["dust"] = {"file": name + "-dust.png"}
+info["planes"] = [dict(p, tiles=name + "-" + p["name"], index=name + "-" + p["name"] + ".tiles.json")
+                  for p in info["planes"] if p.get("stars", 1) > 0]
+with open(out + ".tmp", "w") as f:
+    json.dump(info, f, indent=2); f.write("\n")
+os.replace(out + ".tmp", out)
+print("  " + out + ": " + ", ".join(f'{p["name"]} {p["rate"]:+.3f} ({p.get("stars", "?")} stars)' for p in info["planes"]))
+PY
+step "done"

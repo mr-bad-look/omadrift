@@ -1,0 +1,157 @@
+# Omadrift
+
+A desktop background for [Omarchy](https://omarchy.org) that glides very slowly across
+the Nancy Grace Roman Space Telescope's 1.3-gigapixel image of the nebula Gum 31, with the
+foreground and background stars sliding past the nebula at rates set by their catalogued
+distances. It is a wallpaper, and every figure in it is an approximation.
+
+![A stretch of the Gum 31 nebula as Omadrift shows it](preview.png)
+
+It is a plugin for the Omarchy shell (Quickshell on Hyprland). It is a personal project,
+shared as it is.
+
+## What it does
+
+- Pans across the 45,680 × 28,406 image at a couple of pixels a second, keeping clear of
+  its empty borders. One crossing takes about two and a half hours and the path never
+  repeats.
+- Loads only the tiles under the screen, so the 3.9 GB image is never decoded whole.
+- With depth on, 9,598 stars move against the nebula in seven layers, each at the rate
+  perspective gives for its distance from us.
+- Stops when a window covers the desktop, and then costs nothing.
+- Has a bar button with a menu for speed, depth, zoom, black level and quality. Every
+  choice has a tooltip saying what it does.
+- With several monitors, you choose which ones drift. The others keep your usual
+  wallpaper, or show a soft glow of the image's colours, or a still from the Roman
+  telescope's first images.
+
+## What is real and what is not
+
+This is a picture to enjoy, not a scientific tool. Nothing here is a measurement of
+mine: the distances are other people's estimates, each with a wide margin, and everything
+built on them (which stars move, how fast, how far) is approximate. "True" in the Depth
+menu means "about what perspective would give", no more than that. If a number here is
+off, it is off; the picture is the point.
+
+**Taken from catalogues**
+
+- Star distances come from ESA's Gaia mission (DR3), using the Bailer-Jones et al. (2021)
+  distance estimates. A star moves only if Gaia sits on it in the image and its distance
+  is known well enough. Each one takes the end of its distance range nearer the nebula,
+  so it moves no faster than the data supports.
+- The nebula's distance, 7,500 light-years, is the one published with the image. The
+  whole nebula is treated as being at that one distance.
+- The rate each star moves at is plain perspective for a camera travelling sideways.
+
+**Invented or approximate**
+
+- The camera's journey itself. At this scale a screen pixel is hundreds of times the
+  distance from the Sun to the Earth, so the pan is hundreds of thousands of times the
+  speed of light.
+- Only about 9,600 of the 2.1 million stars found in the image move. The rest have no
+  usable distance, or are too tangled with a neighbour to lift out, and stay with the
+  nebula whatever their true distance.
+- The nearest stars are slowed down so they glide instead of streaking past.
+- The nebula's own relief (dark dust nearer, glowing gas farther) is a guess from
+  brightness and is exaggerated so that it shows.
+- Stars fade behind dust according to a dust map estimated by counting stars. It is a
+  rough map.
+- Where a star was lifted out, the hole is filled with sky texture copied from nearby.
+  Those pixels are not what the telescope recorded.
+- As the view travels, moving stars leave the places they were photographed and wrap
+  around the image. The picture stops being an accurate map of the sky.
+- The Depth menu's "Deeper" and "Deepest" multiply the effect by 1.5 and 2.5.
+- The figures the menu shows (crossing times, how dark the sky gets, frames a second)
+  are rough guides worked out from the settings.
+
+## How it was made, and AI
+
+- The code was written almost entirely by AI coding assistants, directed and tested by
+  one person. It has unit tests for the motion sums and the star handling. It has not
+  had a line-by-line human review.
+- No AI touches the picture. Stars are found by their shape with ordinary image
+  processing, distances come from Gaia, and nothing is generated or depth-estimated by a
+  model.
+- The figures in this file were measured on the author's machine and will differ on
+  yours.
+
+## What it needs
+
+- Omarchy 4 (written and tested on 4.6, Hyprland 0.57).
+- 420 MB of disk for the standard tiles and the stills, 1.3 GB with full detail.
+- `curl` and `tar` for `setup`, which Omarchy already has.
+- With depth on: about 200 MB of memory in the shell and 450 to 650 MB of GPU memory.
+
+Tested on one AMD laptop (Radeon 890M, 2880 × 1920 at 120 Hz) and briefly on Intel Arc.
+Not tested on Nvidia or on other Hyprland setups. The several-monitor choices have only
+been tried with a simulated second screen, never on real ones.
+
+## What it costs to run
+
+On the AMD laptop above, on battery, with the desktop in view: 1.4 W more than a still
+desktop at the default setting, and 0.3 to 0.7 W more on "Efficient". Covered by a window
+it stops.
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/mr-bad-look/omadrift --enable
+~/.config/omarchy/plugins/mr-bad-look.omadrift/setup
+```
+
+The first line adds the plugin and puts its button on the bar. The second fetches the
+image's tiles (about 400 MB) and six stills for screens that don't drift (23 MB) from
+this project's releases, checks them against the checksums kept in this repository, and
+unpacks them into `~/.local/share/omadrift`. The drift appears by itself once they are
+there.
+
+The standard tiles go up to half zoom, which is the default. For the "Full detail" zoom,
+fetch the rest (about 890 MB more):
+
+```bash
+~/.config/omarchy/plugins/mr-bad-look.omadrift/setup --full
+```
+
+Omadrift changes nothing else on the machine. It does not edit your Hyprland or shell
+config: the one layer rule it needs is given to the running Hyprland each time the shell
+starts. Apart from `setup`, which you run yourself, it never uses the network.
+
+## Remove
+
+```bash
+omarchy plugin remove mr-bad-look.omadrift
+rm -r ~/.local/share/omadrift ~/.config/omadrift
+```
+
+The first line takes the plugin and its button off, and the stock wallpaper shows again.
+The second deletes the tiles and your settings. `~/.local/state/omadrift-clock.json`
+remembers where the view had got to; delete it too if you like.
+
+## Build it yourself
+
+To make the tiles from the original image, or to use another image, see
+[BUILDING.md](BUILDING.md). How it all works is written up in
+[docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+
+## Credits
+
+- **Image:** Gum 31, NASA's Nancy Grace Roman Space Telescope (STScI release 2026-211a).
+  Image: NASA, STScI, Caltech/IPAC. Image processing: Joseph DePasquale (STScI), Alyssa
+  Pagan (STScI), Robert Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA
+  Goddard). The tiles in this project are a modified copy: stars have been cut out,
+  moved and the sky behind them filled in.
+- **Stills** for screens that don't drift: the Roman Space Telescope's first images
+  (released 7 December 2026), reduced copies of the Carina Nebula, the Orion Nebula, the
+  centre of the Milky Way, the Large Magellanic Cloud, Fornax A and Abell 3128. Images:
+  NASA, STScI, Caltech/IPAC. Each one's page and processing credits are listed in
+  [photos/sources.json](photos/sources.json).
+- **Distances:** ESA's Gaia mission (DR3) and Bailer-Jones et al. (2021).
+- **The idea** of moving stars by their catalogued distances comes from astronomers' own
+  parallax tools, such as [starfield3d](https://github.com/km6am/starfield3d).
+
+This project is not affiliated with or endorsed by NASA, STScI, Caltech/IPAC, ESA or
+Omarchy.
+
+## Licence
+
+Code: MIT. The image and the catalogue data keep their own terms, above.

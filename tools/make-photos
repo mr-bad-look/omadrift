@@ -1,0 +1,50 @@
+#!/bin/bash
+# Make the stills Omadrift can show on screens that don't drift, and the small
+# archive a release carries them in.
+#   tools/make-photos [output folder] [downloads folder]
+# Reads photos/sources.json (name, title, credit, address of the picture),
+# fetches each picture into the downloads folder (default
+# ~/.cache/omadrift/photo-sources) unless it is there already as <name>.jpg,
+# shrinks it to 3840 pixels wide, and writes into the output folder (default
+# ~/omadrift-release):
+#   omadrift-photos-1.tar    photos/<name>.jpg and photos/index.json
+# with its checksum in tiles/photos.sha256, which `setup` checks a download
+# against. Commit that file, then upload the archive to the release.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+out=${1:-$HOME/omadrift-release}
+src=${2:-${XDG_CACHE_HOME:-$HOME/.cache}/omadrift/photo-sources}
+asset=omadrift-photos-1.tar
+for tool in vips curl python3 tar sha256sum; do
+  command -v "$tool" >/dev/null || { echo "Needs $tool." >&2; exit 1; }
+done
+[[ ! -e $out/$asset ]] || { echo "$out/$asset is already there; move it away first." >&2; exit 1; }
+mkdir -p "$out" "$src" "$here/tiles"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/photos"
+
+while IFS=$'\t' read -r name url; do
+  [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Odd photo name: $name" >&2; exit 1; }
+  if [[ ! -s $src/$name.jpg ]]; then
+    echo "Fetching $name ..."
+    curl -fL --retry 3 -o "$src/$name.jpg.part" "$url"
+    mv "$src/$name.jpg.part" "$src/$name.jpg"
+  fi
+  vips thumbnail "$src/$name.jpg" "$work/photos/$name.jpg[Q=88,strip,optimize_coding]" 3840 --height 100000 --size down 2>/dev/null
+  echo "$name: $(vipsheader "$work/photos/$name.jpg" 2>/dev/null | sed 's/^[^:]*: //; s/ uchar.*//'), $(du -h "$work/photos/$name.jpg" | cut -f1)"
+done < <(python3 -I -c 'import json, sys
+for p in json.load(open(sys.argv[1]))["photos"]:
+    print(p["name"], p["url"], sep="\t")' "$here/photos/sources.json")
+
+python3 -I -c 'import json, sys
+photos = [{"name": p["name"], "file": p["name"] + ".jpg", "title": p["title"], "credit": p["credit"]}
+          for p in json.load(open(sys.argv[1]))["photos"]]
+json.dump({"photos": photos}, open(sys.argv[2], "w"), indent=2)' "$here/photos/sources.json" "$work/photos/index.json"
+
+tar -cf "$out/$asset.part" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$work" photos
+mv "$out/$asset.part" "$out/$asset"
+(cd "$out" && sha256sum "$asset") > "$here/tiles/photos.sha256"
+ls -lh "$out/$asset" | awk '{ print $5, $9 }'
+echo "Checksum: $here/tiles/photos.sha256"
