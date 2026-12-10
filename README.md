@@ -5,7 +5,9 @@ the Nancy Grace Roman Space Telescope's 1.3-gigapixel image of the nebula Gum 31
 foreground and background stars sliding past the nebula at rates set by their catalogued
 distances. It is a wallpaper, and every figure in it is an approximation.
 
-![A stretch of the Gum 31 nebula as Omadrift shows it](preview.png)
+[![A stretch of the Gum 31 nebula as Omadrift shows it](preview.png)](https://github.com/mr-bad-look/omadrift/releases/download/v0.9.0/omadrift-settings.mp4)
+
+A 90-second walk through the settings: [omadrift-settings.mp4](https://github.com/mr-bad-look/omadrift/releases/download/v0.9.0/omadrift-settings.mp4) (24 MB, no sound).
 
 It is a plugin for the Omarchy shell (Quickshell on Hyprland). It is a personal project,
 shared as it is.
