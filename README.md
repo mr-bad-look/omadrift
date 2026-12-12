@@ -70,7 +70,7 @@ off, it is off; the picture is the point.
 
 ## How it was made, and AI
 
-- The code was written almost entirely by AI coding assistants, directed and tested by
+- The code was written entirely by AI coding assistants, directed and tested by
   one person. It has unit tests for the motion sums and the star handling. It has not
   had a line-by-line human review.
 - No AI touches the picture. Stars are found by their shape with ordinary image
