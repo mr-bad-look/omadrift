@@ -12,7 +12,8 @@ A 90-second walk through the settings (no sound):
 https://github.com/user-attachments/assets/6f611a39-d730-4af9-a913-f71239ec1d9b
 
 It is a plugin for the Omarchy shell (Quickshell on Hyprland). It is a personal project,
-shared as it is.
+shared as it is: no warranty and no promise of support. If it breaks something, that is
+yours to sort out (see the [licence](LICENSE)).
 
 ## What it does
 
