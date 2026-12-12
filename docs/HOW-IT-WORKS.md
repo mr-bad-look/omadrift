@@ -263,6 +263,10 @@ the keyboard, the foot says what the cursor's row does. Until the tiles are fetc
 menu says so and gives the `setup` command. `omarchy-shell omadrift.menu toggle` opens the
 menu too, for a key binding.
 
+The button works on a bar at any edge: on a left or right bar it is as wide as the bar
+and one icon slot long, and the menu opens beside the bar. That has been tried on a
+stand-in bar at each edge of a simulated screen, not on a real vertical bar.
+
 `DriftState.qml` reads and edits the settings file; `DriftMenu.qml` is the panel. Without
 a settings file the service runs on its defaults, and the first change made in the menu
 writes one.

@@ -9,8 +9,11 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "mr-bad-look.omadrift"
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // The bar gives a widget room by its implicit size. On a top or bottom bar
+  // the button is one icon slot wide and as tall as the bar; on a left or
+  // right bar it is as wide as the bar and one icon slot long.
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
 
   DriftState { id: driftState }
   DriftMenu { id: menu; anchorItem: root; bar: root.bar; drift: driftState }
