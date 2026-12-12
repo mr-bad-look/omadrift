@@ -159,4 +159,5 @@ Omarchy.
 
 ## Licence
 
-Code: MIT. The image and the catalogue data keep their own terms, above.
+Code: MIT, see [LICENSE](LICENSE). The image the tiles are made from and the star catalogue
+data are not covered by it and keep their own terms, above.
