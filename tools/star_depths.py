@@ -7,6 +7,11 @@ depth effect.
     star_depths.py planes <image.tif> <gaia.csv> <detected.csv> <out-prefix>
     star_depths.py dust <detected.csv> <width> <height> <out.pgm>
 
+What is particular to one image (its subject's distance where the image
+doesn't say, the lines its spikes lie on, tuning) comes from
+images/<name>.json (image_settings.py), found by the name its files go by
+(<name>-gaia.csv, the planes prefix) or given as --settings <name or file>.
+
 `fetch` reads where the image sits on the sky from its AVM metadata (the
 Spatial.* tags astronomy outreach images carry), asks ESA's Gaia archive for
 every star in that field down to magnitude --mag, with the Bailer-Jones
@@ -57,6 +62,9 @@ import time
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import image_settings  # noqa: E402
+
 TAP = "https://gea.esac.esa.int/tap-server/tap"
 
 
@@ -78,16 +86,29 @@ def image_xmp(image):
         return ""
 
 
-def avm_tags(image):
-    """The AVM Spatial.* values from the image's XMP, as lists of strings."""
-    text = image_xmp(image)
+def avm_from(text):
+    """The AVM Spatial.* values in XMP text, as lists of strings. XMP may
+    write a single value either as an element or as an attribute of the
+    description (avm:Spatial.Rotation="..."); both are read, the element
+    first."""
     tags = {}
     for name in ("ReferenceValue", "ReferenceDimension", "ReferencePixel", "CDMatrix", "Scale", "Rotation", "CoordsystemProjection"):
         m = re.search(r"<avm:Spatial\.%s>(.*?)</avm:Spatial\.%s>" % (name, name), text, re.S)
         if m:
             items = re.findall(r"<rdf:li>([^<]*)</rdf:li>", m.group(1))
             tags[name] = items or [m.group(1).strip()]
+            continue
+        m = re.search(r"""\bavm:Spatial\.%s\s*=\s*(?:"([^"]*)"|'([^']*)')""" % name, text)
+        if m:
+            value = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
+            # A list written into one attribute: separated by commas, semicolons or spaces.
+            tags[name] = [v for v in re.split(r"[;,\s]+", value) if v] or [value]
     return tags
+
+
+def avm_tags(image):
+    """The AVM Spatial.* values from the image's XMP, as lists of strings."""
+    return avm_from(image_xmp(image))
 
 
 class Wcs:
@@ -326,7 +347,13 @@ def anchor_from(text):
     return value if in_parsecs else value / LY_PER_PC
 
 
-def anchor_pc(image):
+def anchor_pc(image, settings=None):
+    """The nebula's distance in parsecs: the image's settings' distance_ly
+    where they give one (many images carry no avm:Distance), else the
+    image's own."""
+    given = (settings or {}).get("distance_ly")
+    if given is not None:
+        return given / LY_PER_PC
     return anchor_from(image_xmp(image))
 
 
@@ -544,10 +571,10 @@ def claim(st, g, s):
         st["rate"] = s
 
 
-def planes(image, gaia_csv, detected_csv, prefix):
+def planes(image, gaia_csv, detected_csv, prefix, settings=None):
     """Which detected stars move, in which plane, and their footprints."""
     wcs = Wcs(avm_tags(image))
-    anchor = anchor_pc(image)
+    anchor = anchor_pc(image, settings)
     # Detected stars, by grid, for matching and for neighbours.
     stars, cell, grid = [], 64, {}
     for r in csv.DictReader(open(detected_csv)):
@@ -675,14 +702,52 @@ def planes(image, gaia_csv, detected_csv, prefix):
     print(json.dumps(info))
 
 
+def configure(settings):
+    """Take an image's particulars from its settings (image_settings.py):
+    the lines its spikes lie on. Whatever it leaves out stays as built in."""
+    global SPIKE_ANGLES
+    if settings.get("spike_angles"):
+        SPIKE_ANGLES = tuple(settings["spike_angles"])
+
+
+def settings_from(argv, guess):
+    """The image's settings: the file or name after --settings (taken out of
+    argv), else images/<name>.json for the name `guess`, the one its files
+    go by; {} where there is none."""
+    if "--settings" in argv:
+        i = argv.index("--settings")
+        if i + 1 >= len(argv):
+            raise ValueError("--settings needs a name or a file")
+        chosen = argv[i + 1]
+        del argv[i:i + 2]
+        return image_settings.load(chosen)
+    return image_settings.load(guess)
+
+
 def main(argv):
+    argv = list(argv)
+    # The image's name, as its files carry it: <name>-gaia.csv, or the prefix
+    # planes writes to.
+    guess = None
+    if len(argv) >= 4 and argv[1] == "fetch":
+        guess = image_settings.name_from(argv[3], "-gaia.csv")
+    elif len(argv) >= 4 and argv[1] == "check":
+        guess = image_settings.name_from(argv[2], "-gaia.csv")
+    elif len(argv) >= 6 and argv[1] == "planes":
+        guess = image_settings.name_from(argv[5], "")
+    try:
+        settings = settings_from(argv, guess)
+    except (OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    configure(settings)
     if len(argv) >= 4 and argv[1] == "fetch":
         mag = float(argv[argv.index("--mag") + 1]) if "--mag" in argv else 19
         return fetch(argv[2], argv[3], mag) or 0
     elif len(argv) == 4 and argv[1] == "check":
         check(argv[2], argv[3])
     elif len(argv) == 6 and argv[1] == "planes":
-        planes(argv[2], argv[3], argv[4], argv[5])
+        planes(argv[2], argv[3], argv[4], argv[5], settings)
     elif len(argv) == 6 and argv[1] == "dust":
         dust(argv[2], int(argv[3]), int(argv[4]), argv[5])
     else:

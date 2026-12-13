@@ -2,7 +2,7 @@
 """Find the individual stars in an image's starlight, by shape as well as
 brightness, and work out each one's footprint.
 
-    detect_stars.py detect <detail.raw> <peaks.raw> <width> <height> <stars.csv>
+    detect_stars.py detect <detail.raw> <peaks.raw> <width> <height> <stars.csv> [--settings <name or file>]
     detect_stars.py overlay <stars.csv> <x> <y> <w> <h> <out.svg>
 
 make-layers writes the inputs at half size: detail.raw, one byte a pixel,
@@ -29,9 +29,14 @@ only where one is there.
 import csv
 import json
 import math
+import os
 import sys
 
-# Spike lines of this mosaic, image axes, y down (see star_depths.py).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import image_settings  # noqa: E402
+
+# Spike lines, image axes, y down (see star_depths.py): Gum 31's mosaic,
+# unless the image's settings (images/<name>.json) give its own.
 SPIKE_ANGLES = (19, 44, 76, 101, 136, 163)
 SATURATED = 240
 
@@ -238,7 +243,6 @@ def detect(detail_path, peaks_path, w, h, out):
             wr.writerow([2 * x + 0.5, 2 * y + 0.5, p, int(star), round(2 * radius + 2, 1),
                          json.dumps([[a, round(2 * l + 4)] for a, l in rays]) if rays else "",
                          round(info["half"], 2), round(info["conc"], 2), round(info["round"], 2), round(info["asym"], 2)])
-    import os
     os.replace(out + ".tmp", out)
     print(f"{stars} stars among {len(judged)} peaks -> {out}", file=sys.stderr)
 
@@ -262,7 +266,24 @@ def overlay(stars_csv, x0, y0, w, h, out):
         f.write("</svg>\n")
 
 
+def configure(settings):
+    """Take an image's particulars from its settings (image_settings.py):
+    the lines its spikes lie on. Whatever it leaves out stays as built in."""
+    global SPIKE_ANGLES
+    if settings.get("spike_angles"):
+        SPIKE_ANGLES = tuple(settings["spike_angles"])
+
+
 def main(argv):
+    argv = list(argv)
+    if "--settings" in argv:
+        i = argv.index("--settings")
+        try:
+            configure(image_settings.load(argv[i + 1] if i + 1 < len(argv) else None))
+        except (OSError, ValueError) as e:
+            print(e, file=sys.stderr)
+            return 2
+        del argv[i:i + 2]
     if len(argv) == 7 and argv[1] == "detect":
         detect(argv[2], argv[3], int(argv[4]), int(argv[5]), argv[6])
     elif len(argv) == 8 and argv[1] == "overlay":
