@@ -355,8 +355,8 @@ Item {
     readonly property real sliceStep: u(65)
     readonly property real skew: u(23)
 
-    // A click on the desktop around the picker closes it.
-    MouseArea { anchors.fill: parent; onClicked: root.dismiss() }
+    // A click of any button on the desktop around the picker closes it.
+    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: root.dismiss() }
 
     Item {
       id: stage
