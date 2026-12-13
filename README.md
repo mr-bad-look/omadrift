@@ -7,7 +7,7 @@ distances. It is a wallpaper, and every figure in it is an approximation.
 
 ![A stretch of the Gum 31 nebula as Omadrift shows it](preview.png)
 
-A 90-second walk through the settings (no sound):
+A 90-second walk through the settings, recorded with the earlier menu (no sound):
 
 https://github.com/user-attachments/assets/6f611a39-d730-4af9-a913-f71239ec1d9b
 
@@ -24,18 +24,24 @@ yours to sort out (see the [licence](LICENSE)).
 - With depth on, 9,598 stars move against the nebula in seven layers, each at the rate
   perspective gives for its distance from us.
 - Stops when a window covers the desktop, and then costs nothing.
-- Has a bar button with a menu for speed, depth, zoom, black level and quality. Every
-  choice has a tooltip saying what it does.
-- With several monitors, you choose which ones drift. The others keep your usual
-  wallpaper, or show a soft glow of the image's colours, or a still from the Roman
-  telescope's first images.
+- Has a picker, laid out like Omarchy's own for themes and backgrounds: a row of
+  pictures to page through, every connected screen in miniature showing what it would
+  look like, and the settings (speed, depth, zoom, black level, quality) underneath.
+  Right-click the bar button to open it, or bind a key to
+  `omarchy-shell omadrift.menu toggle`.
+- Each screen can show something different: a drifting image, a still, a soft glow of
+  the drift image's colours, or your usual wallpaper. Pick a screen in the picker to set
+  it on its own; with none picked, a choice goes to all of them.
+- Comes with 48 stills besides the drifting images: Roman, Hubble and Webb pictures,
+  spaceflight photographs and a few aircraft. Each keeps its publisher's credit, listed
+  in [photos/CREDITS.md](photos/CREDITS.md).
 
 ## What is real and what is not
 
 This is a picture to enjoy, not a scientific tool. Nothing here is a measurement of
 mine: the distances are other people's estimates, each with a wide margin, and everything
 built on them (which stars move, how fast, how far) is approximate. "True" in the Depth
-menu means "about what perspective would give", no more than that. If a number here is
+row means "about what perspective would give", no more than that. If a number here is
 off, it is off; the picture is the point.
 
 **Taken from catalogues**
@@ -65,9 +71,9 @@ off, it is off; the picture is the point.
   Those pixels are not what the telescope recorded.
 - As the view travels, moving stars leave the places they were photographed and wrap
   around the image. The picture stops being an accurate map of the sky.
-- The Depth menu's "Deeper" and "Deepest" multiply the effect by 1.5 and 2.5.
-- The figures the menu shows (crossing times, how dark the sky gets, frames a second)
-  are rough guides worked out from the settings.
+- "Deeper" and "Deepest" in the Depth row multiply the effect by 1.5 and 2.5.
+- The figures the picker shows beside a choice (how much of the image is on screen, how
+  dark the sky gets) are rough guides worked out from the settings.
 
 ## How it was made, and AI
 
@@ -83,13 +89,13 @@ off, it is off; the picture is the point.
 ## What it needs
 
 - Omarchy 4 (written and tested on 4.6, Hyprland 0.57).
-- 420 MB of disk for the standard tiles and the stills, 1.3 GB with full detail.
+- 500 MB of disk for the standard tiles and the stills, 1.4 GB with full detail.
 - `curl` and `tar` for `setup`, which Omarchy already has.
 - With depth on: about 200 MB of memory in the shell and 450 to 650 MB of GPU memory.
 
 Tested on one AMD laptop (Radeon 890M, 2880 × 1920 at 120 Hz) and briefly on Intel Arc.
-Not tested on Nvidia or on other Hyprland setups. The several-monitor choices have only
-been tried with a simulated second screen, never on real ones.
+Not tested on Nvidia or on other Hyprland setups. The picker and the per-screen choices
+have only been tried with simulated screens, never on two real ones.
 
 ## What it costs to run
 
@@ -104,11 +110,13 @@ omarchy plugin add https://github.com/mr-bad-look/omadrift --enable
 ~/.config/omarchy/plugins/mr-bad-look.omadrift/setup
 ```
 
-The first line adds the plugin and puts its button on the bar. The second fetches the
-image's tiles (about 400 MB) and six stills for screens that don't drift (23 MB) from
-this project's releases, checks them against the checksums kept in this repository, and
-unpacks them into `~/.local/share/omadrift`. The drift appears by itself once they are
-there.
+The first line adds the plugin and puts its button on the bar. The second fetches Gum
+31's tiles (about 400 MB) and the stills (about 100 MB) from this project's releases,
+checks them against the checksums kept in this repository, and unpacks them into
+`~/.local/share/omadrift`. The drift appears by itself once they are there.
+
+Updating from an earlier version: update the plugin, run `setup` again for the new
+stills, and restart the shell once (`omarchy restart shell`) so the picker loads.
 
 The standard tiles go up to half zoom, which is the default. For the "Full detail" zoom,
 fetch the rest (about 890 MB more):
@@ -145,19 +153,21 @@ To make the tiles from the original image, or to use another image, see
   Pagan (STScI), Robert Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA
   Goddard). The tiles in this project are a modified copy: stars have been cut out,
   moved and the sky behind them filled in.
-- **Stills** for screens that don't drift: the Roman Space Telescope's first images
-  (released 7 December 2026), reduced copies of the Carina Nebula, the Orion Nebula, the
-  centre of the Milky Way, the Large Magellanic Cloud, Fornax A and Abell 3128. Images:
-  NASA, STScI, Caltech/IPAC. Each one's page and processing credits are listed in
-  [photos/sources.json](photos/sources.json).
+- **Stills:** reduced copies of pictures published by NASA, STScI, ESA/Hubble, ESA/Webb
+  and the U.S. Air Force. Every one is listed with its credit, its terms and its source
+  page in [photos/CREDITS.md](photos/CREDITS.md), and the picker shows the credit beside
+  the picture. The Hubble and Webb pictures are ESA's copies, used under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the rest are U.S.
+  government works with no copyright claimed.
 - **Distances:** ESA's Gaia mission (DR3) and Bailer-Jones et al. (2021).
 - **The idea** of moving stars by their catalogued distances comes from astronomers' own
   parallax tools, such as [starfield3d](https://github.com/km6am/starfield3d).
 
-This project is not affiliated with or endorsed by NASA, STScI, Caltech/IPAC, ESA or
-Omarchy.
+This project is not affiliated with or endorsed by NASA, STScI, Caltech/IPAC, ESA, the
+U.S. Air Force or Omarchy, and none of the people who appear in the photographs endorse
+it.
 
 ## Licence
 
-Code: MIT, see [LICENSE](LICENSE). The image the tiles are made from and the star catalogue
-data are not covered by it and keep their own terms, above.
+Code: MIT, see [LICENSE](LICENSE). The images the tiles are made from, the stills and the
+star catalogue data are not covered by it and keep their own terms, above.

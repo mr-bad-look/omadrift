@@ -108,7 +108,7 @@ as fast as the nebula at Zn, so against the nebula it moves at **Zn / Z - 1 time
 pan**: a star at half the nebula's distance at the pan's own speed again, one at twice its
 distance lagging at half of it. Sideways travel changes nothing's size or brightness. At
 Gum 31's 2,300 pc an image pixel is 253 AU and a 2,880 px screen spans 11.5 light-years
-of nebula at full detail (at the default half zoom, 506 AU and 23 light-years). `depth` exaggerates the whole thing: 1 is true, 1.5 and 2.5 the menu's Deeper and
+of nebula at full detail (at the default half zoom, 506 AU and 23 light-years). `depth` exaggerates the whole thing: 1 is true, 1.5 and 2.5 the picker's Deeper and
 Deepest. A small camera loop (60 s) and dolly (97 s) on top keep the layers moving
 against each other when the view holds still; neither adds to the pan, so the crossing
 time stays what speed and zoom make it.
@@ -230,7 +230,7 @@ with its shaders already compiled (`*.qsb`), so nothing is built on the user's m
 
 The tiles come as two archives. `omadrift-gum31-standard.tar` holds every pyramid without
 its finest level, and a small `gum31.pack.json` saying which level it stops at; the
-service reads that and never zooms past it, and the menu greys out "Full detail".
+service reads that and never zooms past it, and the picker greys out the Full zoom.
 `omadrift-gum31-full.tar` holds the finest level of each pyramid, and `setup --full`
 rewrites `gum31.pack.json` once it is unpacked. `setup` finds the release beside the
 repository the plugin was cloned from (`OMADRIFT_TILES_URL` names another place, which
@@ -252,55 +252,93 @@ The stock wallpaper stays underneath, a video one paused while it is hidden. The
 screen keeps showing it, double-clicking the desktop still opens the picker, and turning
 the drift off reveals it again.
 
-## Bar button
+## Bar button and picker
 
 The plugin's button (󰧸, `BarWidget.qml`) is dim when the drift is off. Left-click turns
-the drift on or off; off shows the still wallpaper and frees the tiles. Right-click opens
-speed, depth, zoom, blacks and quality (and, with several monitors, which of them drift),
-laid out like the other bar panels, with what the drift is doing now at the top and the
-plugin's name and the image's title and credit at the foot. Every row has a tooltip; with
-the keyboard, the foot says what the cursor's row does. Until the tiles are fetched the
-menu says so and gives the `setup` command. `omarchy-shell omadrift.menu toggle` opens the
-menu too, for a key binding.
+Omadrift on or off; off shows the usual wallpaper and frees the tiles. Right-click opens
+the picker. The button works on a bar at any edge: on a left or right bar it is as wide
+as the bar and one icon slot long.
 
-The button works on a bar at any edge: on a left or right bar it is as wide as the bar
-and one icon slot long, and the menu opens beside the bar. That has been tried on a real
-vertical bar, and on a stand-in bar at each edge of a simulated screen.
+The picker (`DriftPicker.qml`) is the plugin's overlay, shown straight over the desktop
+the way Omarchy's own picker for themes and backgrounds is, and it stays loaded so it
+opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key binding
+(the name is the old menu's, kept so existing bindings work). From the top:
 
-`DriftState.qml` reads and edits the settings file; `DriftMenu.qml` is the panel. Without
-a settings file the service runs on its defaults, and the first change made in the menu
-writes one.
+- **The pictures**, as a row of slanted cards: the drifting images (`images/index.json`,
+  each with a small copy in `images/`), then the stills by group, then "Soft glow" and
+  "Usual wallpaper". Left and Right page through them, PageUp and PageDown jump a group,
+  and the row has no ends. A drifting image whose tiles are not on the machine says so
+  and gives its `setup` command.
+- **Every connected screen in miniature**, placed as the monitors are. A miniature shows
+  what its screen shows now; once you page to another picture, the screens the choice is
+  for show that one instead, with a dot, until Enter. For a drifting image the miniature
+  is the part of the image in view (or, for one not yet shown, the middle at the zoom it
+  would start at), cut from the image's small copy. Click a screen, or press Tab or its
+  number, to make choices for that screen alone; again for all.
+- **The settings**: Speed, Depth, Zoom, Blacks, Quality, and the two switches. Down from
+  the pictures reaches them; a choice takes effect at once, for the picked screen or for
+  all. Choices that can't apply are greyed (Zoom beyond what the tiles or the screen
+  allow, Depth without layers, everything when nothing drifts on the screens in
+  question), and the line at the bottom says what the choice under the cursor does.
+
+Enter (or a click on the middle card) shows the picture and leaves the picker open; Esc
+or a click outside closes it. The picker reads what the screens are doing straight from
+the service and edits only the settings file (`DriftState.qml`, `Drift.withSettings`).
+Without a settings file the service runs on its defaults, and the first change writes
+one. If another window of the shell comes or goes while the picker is open (a screen's
+background being replaced does that), the picker can lose the keyboard for an instant;
+it lets go and takes hold of it again by itself.
 
 ## Settings
 
-`~/.config/omadrift/config.json`, followed live:
+`~/.config/omadrift/config.json`, followed live. Everything is shared by all screens
+unless a screen has its own value under `monitors`:
+
+```json
+{
+  "show": "drift",
+  "image": "gum31",
+  "zoom": 0.5,
+  "monitors": {
+    "DP-1": { "show": "photo", "photo": "earthrise" },
+    "DP-2": { "image": "cosmic-cliffs", "zoom": 1 }
+  }
+}
+```
 
 | key | default | |
 |---|---|---|
-| `enabled` | `true` | false shows the still wallpaper and frees the tiles |
-| `source` | `~/.local/share/omadrift/gum31.dzi` | pyramid from `make-tiles` |
-| `zoom` | `0.5` | 0.5 = half resolution, 1 = full (a smaller patch of sky in finer detail), …; never below 1/16 |
+| `enabled` | `true` | false shows the usual wallpaper everywhere and frees the tiles |
+| `show` | `drift` | what a screen shows: `drift`, `photo` (a still), `glow` (a soft blur of the drift image's colours) or `wallpaper` (nothing: Omarchy's own background) |
+| `image` | `gum31` | the drifting image, by name: its tiles are `~/.local/share/omadrift/<name>.dzi` |
+| `source` | | instead of `image`, the path of a pyramid from `make-tiles` |
+| `photo` | first | which still, by name from `photos/index.json` beside the tiles |
+| `zoom` | `0.5` | 0.5 = half resolution, 1 = full (a smaller patch of sky in finer detail), …; never wider than fills the screen |
 | `speed` | `2` | fastest the view moves, in screen pixels per second; 0 holds it still (depth, if on, keeps moving) |
 | `quality` | `balanced` | `full` every frame the display shows; `balanced` 60 a second, the same picture; `efficient` as often as the motion needs, 20 to 60 a second; `light` the same and one layer, whatever `depth` says |
-| `paused` | `false` | hold everything still (as `drift pause`, but kept across restarts) |
+| `depth` | `1` | how much to exaggerate real perspective: 1 true, 0 flat (the picker offers 1, 1.5, 2.5); flat for an image without layers from `make-layers`. Values above 4, from older versions, count as 1.5 |
+| `blacks` | `0` | deepens the blacks: 0.3 a little, 1 a lot |
+| `monitors` | | per-screen values, by monitor name: any of `show`, `image`, `source`, `photo`, `zoom`, `speed`, `depth`, `blacks`, `quality` |
+| `paused` | `false` | hold everything still (as `omarchy-shell omadrift pause`, but kept across restarts) |
 | `pauseVideoWallpaper` | `true` | pause a video wallpaper (OWE) hidden under the drift while it shows |
 | `behindWindows` | `false` | keep drifting under tiled windows too |
-| `depth` | `1` | how much to exaggerate real perspective: 1 true, 0 flat (menu: 1, 1.5, 2.5); flat without the layers from `make-layers`. Values above 4, from older versions, count as 1.5 |
-| `blacks` | `0` | deepens the blacks: 0.3 a little, 1 a lot |
-| `screens` | all | names of the monitors that drift, e.g. `["DP-1"]`; unset or empty, or with none of them connected, every monitor drifts |
-| `elsewhere` | `wallpaper` | what the other monitors show: `wallpaper` leaves the usual one, `glow` a soft blur of the image's colours, `photo` a still |
-| `photo` | first | which still, by name from `photos/index.json` beside the tiles (`gum31`, `orion`, `galactic-center`, `lmc`, `fornax-a`, `abell-3128`) |
 
-**Several monitors.** The menu shows a Screens section when more than one monitor is
-connected: each row switches that monitor's drift on or off, and one always stays on. A
-monitor that doesn't drift costs nothing: with `wallpaper` Omadrift draws nothing there
-(a video wallpaper keeps playing on it), and `glow` and `photo` are one still picture in
-a window of their own, drawn once. The glow is the image's smallest whole tile, cut to
-the picture inside the mosaic's border, blurred and dimmed. The photos come with `setup`
-(`tools/make-photos` builds the archive from the addresses in `photos/sources.json`).
-This part has only been tried with a simulated second screen.
+Settings from before the picker (`screens`, the list of monitors that drift, and
+`elsewhere`, what the others show) are still read, and are rewritten in the new form the
+first time the picker changes something.
 
-The figures the menu shows beside each choice, and the distances behind the depth, are
+**Several monitors.** Each screen has a scene of its own in the service: its plan (the
+shared settings with its own laid over), its image and its windows. A screen that doesn't
+drift costs nothing: with `wallpaper` Omadrift draws nothing there (a video wallpaper
+keeps playing on it), and a still or the glow is one picture in a window of its own,
+drawn once; a change of still fades from one to the other. Stills marked `"fit":
+"whole"` in the index (the whole Earth, Saturn) are shown entire on black instead of
+filling the screen. The glow is the drift image's smallest whole tile, cut to the picture
+inside the mosaic's border, blurred and dimmed. The stills come with `setup`
+(`tools/make-photos` builds the archive from `photos/sources.json`, and writes
+`photos/CREDITS.md`).
+
+The figures the picker shows beside a choice, and the distances behind the depth, are
 approximations: good enough to choose by, not to quote.
 
 When a window covers the desktop, or the drift is paused, the view eases to a stop over

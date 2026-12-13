@@ -22,7 +22,7 @@ tools/make-tiles ~/Pictures/image.tif gum31
 This cuts the image into a Deep Zoom pyramid in `~/.local/share/omadrift`: `gum31.dzi`,
 `gum31_files/` and `gum31.drift.json`. That last file holds the part of the image free of
 empty borders, which the view stays inside, and the title and credit line read from the
-image's own metadata, which the menu shows. An earlier pyramid of the same name is
+image's own metadata. An earlier pyramid of the same name is
 replaced only once the new one is complete. It takes a few minutes.
 
 The drift works with only this: one flat layer, no depth.
