@@ -34,6 +34,83 @@ KEYS = ("title", "credit", "page", "url", "distance_ly", "spike_angles", "detect
 # Every tuning value an image may set under "detect", with the built-in value:
 # the one Gum 31 was made with. None means the step is left out.
 DETECT = {
+    # The sky behind the stars is the 35th percentile over a window this many
+    # pixels wide, of the image shrunk by this much: 17 at quarter size, 68 px,
+    # comfortably wider than a star.
+    "sky_shrink": 4,
+    "sky_window": 17,
+    # What a lifted star leaves behind. "texture": the sky estimate with
+    # the sky's texture from about 450 px away. "smooth": for broad star
+    # images over bright nebula, the sky around the hole carried across it,
+    # with fine grain from the four `grain_shifts` away (x y, four times;
+    # between the spike lines): see make-layers.
+    "fill": "texture",
+    "grain_shifts": [225, 390, -225, -390, -225, 390, 225, -390],
+    # detect_stars.py works on the light above the sky shrunk by this much,
+    # so that a star is a few pixels across whatever the telescope's.
+    "detect_scale": 2,
+    # A saturated star's flat top: how wide it may be (detection pixels), how
+    # lopsided its surroundings, and how far it must fall four pixels beyond.
+    "flat_core_max": 18,
+    "flat_asym_max": 0.35,
+    "flat_fall": 0.65,
+    # How a star's footprint is measured. "median": by the median profile of
+    # the light above the sky, out to 40 detection pixels, with spikes where
+    # the line stays bright. "settled": for broad, structured star images
+    # (Webb's), from the picture itself: see detect_stars.py.
+    "footprint": "median",
+    # For "settled", all in full-size pixels and grey levels. A halo's size
+    # is how far out it stands `halo_level` above the sky around it, times
+    # `halo_factor`: every star has the same image, so the faint outer halo
+    # scales with the bright inner one, which a nebula behind can't hide.
+    # Followed as far as `halo_reach`; a star larger than that stays put.
+    "halo_level": 30,
+    "halo_factor": 2.2,
+    "halo_reach": 600,
+    # Spikes: measured for stars this bright above the sky and for every star
+    # known to be there, as far as this, until the line stands less than
+    # `spike_edge` above the sky on both sides of it.
+    "spikes_from": 60,
+    "spike_reach": 3200,
+    "spike_edge": 1.2,
+    # For "settled": a peak this bright above the sky with a saturated top
+    # is a star whatever its shape.
+    "sure_peak": 80,
+    # How far (full-size pixels) a Gaia star may sit from the star it is.
+    "match_radius": 3.0,
+    # For "settled": a star stays put if its halo is wider than this, a
+    # spike of its longer than this, or the sky around it more uneven than
+    # this (see detect_stars.py Halo.rough); None for no limit. And every
+    # spike line of a star that moves gets a mask at least this many times
+    # its radius long, measured or not.
+    "max_radius": None,
+    "max_spike": None,
+    "max_rough": None,
+    "spike_floor": 0,
+    # For "settled": a star counts as one with a halo and spikes of its own,
+    # which a moving star can be tangled with or cross, if its halo is at
+    # least this wide (full-size pixels). Smaller ones travel with a moving
+    # star whose halo they sit in, or are cut back out at its edge.
+    "spike_star": 25,
+    # For "settled": a halo is taken to be at least this many times as wide
+    # as the star's saturated core, whatever was measured.
+    "core_halo": 6,
+    # For "settled": stars to leave where they are whatever their distance,
+    # as [x, y] in full-size pixels: ones that were looked at and did not
+    # lift cleanly.
+    "keep_still": [],
+    # star_depths.py check: the Gaia magnitudes of the stars it looks for
+    # (bright enough to stand clear, not so bright as to be flat discs wider
+    # than the window), half the width of the window it looks in, and how
+    # many pixels from the star's place still counts as on it.
+    "check_mags": [12, 16],
+    "check_half": 7,
+    "check_within": 2,
+    # For "settled": masks are drawn this many pixels larger all round and
+    # fade out over that margin; a spike's mask runs on to a point at this
+    # many times the spike's length, thinning out.
+    "soften": 8,
+    "spike_tail": 1.35,
 }
 
 
@@ -80,6 +157,18 @@ def check(settings, where="settings"):
         unknown = sorted(set(settings["detect"]) - set(DETECT))
         if unknown:
             raise ValueError(f"{where}: unknown detect value {', '.join(unknown)}")
+
+        def number(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+        def pair(v):
+            return isinstance(v, list) and len(v) == 2 and all(number(a) for a in v)
+
+        still = settings["detect"].get("keep_still", [])
+        if not isinstance(still, list) or not all(pair(p) for p in still):
+            raise ValueError(f"{where}: detect.keep_still must be a list of [x, y] places")
+        if not pair(settings["detect"].get("check_mags", [0, 0])):
+            raise ValueError(f"{where}: detect.check_mags must be two magnitudes, brightest first")
     return settings
 
 
