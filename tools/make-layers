@@ -51,6 +51,20 @@ work="$HOME/.cache/omadrift-work/$name"
 mkdir -p "$out" "$work"
 cd "$work"
 
+# What is particular to this image: images/<name>.json in the repository (or
+# the file IMAGE_SETTINGS names), see image_settings.py. Without one, every
+# value below is the built-in one, which is what Gum 31 was made with.
+settings=${IMAGE_SETTINGS:-$(python3 -I "$here/image_settings.py" path "$name")}
+[[ -z $settings || -r $settings ]] || { echo "Cannot read the image settings $settings" >&2; exit 1; }
+setting() { python3 -I "$here/image_settings.py" get "${settings:-$name}" "$1"; }
+with_settings=()
+[[ -n $settings ]] && with_settings=(--settings "$settings")
+sky_shrink=$(setting detect.sky_shrink)      # the sky is estimated at 1/this size
+sky_window=$(setting detect.sky_window)      # over a window this many of those pixels wide
+detect_scale=$(setting detect.detect_scale)  # stars are looked for at 1/this size
+footprint=$(setting detect.footprint)        # how a star's size is measured: median or settled
+fill=$(setting detect.fill)                  # what a lifted star leaves behind: texture or smooth
+
 q() { vips "$@" 2> >(grep -v openslide >&2); }
 step() { printf '%s  %s\n' "$(date +%T)" "$*"; }
 W=$(vipsheader -f width "$src" 2>/dev/null) && H=$(vipsheader -f height "$src" 2>/dev/null) \
@@ -69,10 +83,15 @@ scratch=(in.v s.v p.v bs.v bu.v bg.v d.v dl.v m0.v m1.v m.v sm.v stars.v nl.v ne
          any.v anyq.v anyd.v wq.v swq.v n1.v d1.v n2.v d2.v d1s.v d2s.v f1.v f2.v near1.v near2.v f2b.v fq.v fu.v fill.v above.v light.v
          r1.v r2.v r2m.v r3.v relief.png planes.svg depth.json dust.pgm dust.png tiles.json
          t1.v t2.v t3.v t4.v n1.v n2.v n3.v n4.v s12.v t12.v n12.v s34.v t34.v n34.v sel.v
-         tex.v texc.v fillt.v anyf.v)
+         tex.v texc.v fillt.v anyf.v
+         lm.v L.v L.raw movers.csv known.v cut.v anyg.v holes.v gb.v hp.v white.v sat.v lightf.v
+         anye.v anys.v cutf.v keepf.v anyp.v pr.v
+         cutg.v cutk.v ab.v abm.v abb.v abt.v share.v abf.v abs.v abp.v hless.v hmin.v under.v lift.v lifts.v liftm.v)
+for k in 0 1 2 3 4 5 6 7 8; do for p in p h; do
+  scratch+=("${p}c$k.v" "${p}w$k.v" "${p}e$k.v" "${p}m$k.v" "${p}a$k.v" "${p}u$k.v" "${p}f$k.v"); done; done
 for n in 1 2 3 4 5 6 7 8; do scratch+=("mask$n.v" "feather$n.v" "prod$n.v" "plane$n.v"); done
 scratch+=(labs.v)
-for ((k = 0; k < 32; k++)); do kk=$(printf %02d "$k"); scratch+=("planes-$kk.svg" "lab4-$kk.v" "lab-$kk.v"); done
+for ((k = 0; k < 32; k++)); do kk=$(printf %02d "$k"); scratch+=("planes-$kk.svg" "cuts-$kk.svg" "lab4-$kk.v" "lab-$kk.v"); done
 # The folder a pyramid is built in before it replaces the last one.
 tiling=
 cleanup() {
@@ -85,10 +104,10 @@ step "decoding $src once"
 q copy "$src" in.v
 
 step "sky behind the stars"
-q shrink in.v s.v 4 4
-q rank s.v p.v 17 17 101                 # 35th percentile of 17x17
+q shrink in.v s.v "$sky_shrink" "$sky_shrink"
+q rank s.v p.v "$sky_window" "$sky_window" "$((sky_window * sky_window * 35 / 100))"   # 35th percentile: 101 of 17x17
 q gaussblur p.v bs.v 2
-q resize bs.v bu.v 4 --kernel linear
+q resize bs.v bu.v "$sky_shrink" --kernel linear
 q embed bu.v bg.v 0 0 "$W" "$H" --extend copy
 
 step "star mask"
@@ -114,7 +133,7 @@ if [[ -f $out/$name-gaia.csv ]]; then
     step "finding the individual stars, by shape"
     # The light above the sky at half size, and its local peaks, for
     # detect_stars.py: which peaks are stars, and each one's footprint.
-    q shrink dl.v dh.v 2 2
+    q shrink dl.v dh.v "$detect_scale" "$detect_scale"
     q linear --uchar dh.v D.v 1 0
     q rank D.v Dm.v 5 5 24
     q relational D.v Dm.v eq.v equal
@@ -122,15 +141,29 @@ if [[ -f $out/$name-gaia.csv ]]; then
     q boolean eq.v hi.v pk.v and
     q rawsave D.v D.raw
     q rawsave pk.v P.raw
+    measure=()
+    if [[ $footprint == settled ]]; then
+      # Broad star images are measured on the picture itself, at full size,
+      # and the Gaia stars are taken as stars where they stand.
+      q bandmean in.v lm.v
+      q linear --uchar lm.v L.v 1 0
+      q rawsave L.v L.raw
+      measure=(--light L.raw "$W" "$H" --anchors "$out/$name-gaia.csv")
+    fi
     python3 -I "$here/detect_stars.py" detect D.raw P.raw \
-      "$(vipsheader -f width D.v 2>/dev/null)" "$(vipsheader -f height D.v 2>/dev/null)" detected.csv
+      "$(vipsheader -f width D.v 2>/dev/null)" "$(vipsheader -f height D.v 2>/dev/null)" detected.csv \
+      "${with_settings[@]}" "${measure[@]}"
     cp detected.csv "$out/$name-detected.csv"
   fi
   step "dust map from star counts"
   python3 -I "$here/star_depths.py" dust detected.csv "$W" "$H" dust.pgm
   q copy dust.pgm dust.png
   step "sorting stars into bands by their real speed against the nebula"
-  python3 -I "$here/star_depths.py" planes "$src" "$out/$name-gaia.csv" detected.csv "$work/$name"
+  report=()
+  [[ $footprint == settled ]] && report=(--report movers.csv)
+  python3 -I "$here/star_depths.py" planes "$src" "$out/$name-gaia.csv" detected.csv "$work/$name" \
+    "${with_settings[@]}" "${report[@]}"
+  if [[ -s movers.csv ]]; then cp movers.csv "$out/$name-movers.csv"; fi
   mv "$work/$name-depth.json" depth.json
   nbands=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["svg_bands"])' depth.json)
   while read -r pname plabel; do plane_names+=("$pname"); plane_labels+=("$plabel"); done < <(
@@ -146,6 +179,28 @@ if [[ -f $out/$name-gaia.csv ]]; then
   done
   q arrayjoin "${strips[*]}" labs.v --across 1   # pads the short last strip to full height
   q crop labs.v labels.v 0 0 "$W" "$H"
+  if [[ $fill == smooth ]]; then
+    # The green channel: every star that stays, so the fill doesn't draw on them.
+    strips=()
+    for ((k = 0; k < nbands; k++)); do
+      kk=$(printf %02d "$k")
+      q extract_band "lab4-$kk.v" "lab-$kk.v" 1
+      strips+=("lab-$kk.v")
+    done
+    q arrayjoin "${strips[*]}" labs.v --across 1
+    q crop labs.v known.v 0 0 "$W" "$H"
+    # Stars cut back out of a moving star's mask, drawn apart.
+    strips=()
+    for ((k = 0; k < nbands; k++)); do
+      kk=$(printf %02d "$k")
+      mv "$work/$name-cuts-$kk.svg" "cuts-$kk.svg"
+      q svgload "cuts-$kk.svg" "lab4-$kk.v" --unlimited
+      q extract_band "lab4-$kk.v" "lab-$kk.v" 0
+      strips+=("lab-$kk.v")
+    done
+    q arrayjoin "${strips[*]}" labs.v --across 1
+    q crop labs.v cut.v 0 0 "$W" "$H"
+  fi
   for i in "${!plane_names[@]}"; do
     n=$((i + 1))
     q relational_const labels.v "mask$n.v" equal "${plane_labels[$i]}"
@@ -157,9 +212,126 @@ if [[ -f $out/$name-gaia.csv ]]; then
   # star is filled in from around it (an average that leaves the stars out,
   # at quarter size, wider where the hole is wide), and the planes take only
   # the light above that.
+  if [[ $fill == smooth ]]; then
+  # For broad star images over bright, structured nebula. What a star leaves
+  # behind is the sky around it carried smoothly across the hole (the mean
+  # of the sky pixels around, taken from ever coarser copies of the image
+  # until the hole is covered, each finer copy keeping what it knows and
+  # smoothing the rest in from the hole's rim), with
+  # the sky's own fine grain laid on from about 450 px away. Other stars are
+  # left out of the mean, so they don't smear into the hole. The planes take
+  # exactly what the base lost, so base and planes together are the image;
+  # where a star is saturated its plane is too, so that it stays white over
+  # any sky rather than only over the sky it was photographed on. The masks
+  # were drawn larger than the stars by the margin "soften", and fade out
+  # over it.
   step "filling in behind the stars"
   q relational_const labels.v any.v more 0
-  q shrink any.v anyq.v 4 4
+  q rank any.v anyg.v 13 13 168                    # the holes, and a guard band around them
+  q boolean anyg.v known.v holes.v or
+  carry() {  # carry <p> <levels> <rounds>: <p>f0.v, the values <p>c0.v (already times their weights <p>w0.v, 1 known, 0 not) carried across what is not known
+    local p=$1 levels=$2 rounds=$3 k i kw kh
+    for ((k = 1; k <= levels; k++)); do
+      q shrink "${p}c$((k - 1)).v" "${p}c$k.v" 2 2
+      q shrink "${p}w$((k - 1)).v" "${p}w$k.v" 2 2
+    done
+    q linear "${p}w$levels.v" "${p}e$levels.v" 1 0.0001
+    q divide "${p}c$levels.v" "${p}e$levels.v" "${p}f$levels.v"
+    for ((k = levels - 1; k >= 0; k--)); do
+      kw=$(vipsheader -f width "${p}c$k.v" 2>/dev/null); kh=$(vipsheader -f height "${p}c$k.v" 2>/dev/null)
+      # Twice the size, each coarse pixel staying over the four it was the
+      # mean of (resize would slide it half a pixel at every step).
+      q affine "${p}f$((k + 1)).v" "${p}u$k.v" "2 0 0 2" --odx 0.5 --ody 0.5 --interpolate bilinear \
+        --oarea "0 0 $kw $kh" --extend copy
+      q linear "${p}w$k.v" "${p}e$k.v" 1 0.0001
+      q divide "${p}c$k.v" "${p}e$k.v" "${p}m$k.v"
+      q linear --uchar "${p}w$k.v" "${p}a$k.v" 255 0
+      q ifthenelse "${p}a$k.v" "${p}m$k.v" "${p}u$k.v" "${p}f$k.v" --blend
+      # Then let what is known at the rim run in from every side, a few
+      # rounds of smoothing that leave the known as it is: without them the
+      # middle of a wide hole is the mean of whatever lies in its block,
+      # near or far, and shows as a patch of the wrong brightness.
+      for ((i = 0; i < (k >= 2 ? rounds : 2 + 2 * k); i++)); do
+        q gaussblur "${p}f$k.v" pr.v 1.2
+        q ifthenelse "${p}a$k.v" "${p}m$k.v" pr.v "${p}f$k.v" --blend
+      done
+    done
+  }
+  q linear -- holes.v pw0.v -0.00392156862745 1       # 1 where the sky shows, 0 in a hole or on a star
+  q multiply in.v pw0.v pc0.v
+  carry p 8 12
+  # Grain: the sky's fine texture from one of four places between the spike
+  # lines, whichever has the least starlight.
+  q gaussblur in.v gb.v 2.5
+  q subtract in.v gb.v hp.v
+  shift() { q embed --extend mirror -- "$1" "$2" "$((-$3))" "$((-$4))" "$W" "$H"; }
+  read -r -a gs <<< "$(setting detect.grain_shifts)"
+  shift hp.v t1.v "${gs[0]}" "${gs[1]}"; shift m.v n1.v "${gs[0]}" "${gs[1]}"
+  shift hp.v t2.v "${gs[2]}" "${gs[3]}"; shift m.v n2.v "${gs[2]}" "${gs[3]}"
+  shift hp.v t3.v "${gs[4]}" "${gs[5]}"; shift m.v n3.v "${gs[4]}" "${gs[5]}"
+  shift hp.v t4.v "${gs[6]}" "${gs[7]}"; shift m.v n4.v "${gs[6]}" "${gs[7]}"
+  q relational n1.v n2.v s12.v lesseq; q ifthenelse s12.v t1.v t2.v t12.v; q ifthenelse s12.v n1.v n2.v n12.v
+  q relational n3.v n4.v s34.v lesseq; q ifthenelse s34.v t3.v t4.v t34.v; q ifthenelse s34.v n3.v n4.v n34.v
+  q relational n12.v n34.v sel.v lesseq; q ifthenelse sel.v t12.v t34.v tex.v
+  q clamp tex.v texc.v --min -5 --max 5
+  q add pf0.v texc.v fillt.v
+  soften=$(setting detect.soften)
+  q rank any.v anye.v "$((soften + 1))" "$((soften + 1))" 0      # in from the drawn edge by half the margin
+  q gaussblur anye.v anys.v "$(awk -v e="$soften" 'BEGIN { printf "%.2f", (e > 3 ? e : 3) / 3.6 }')"
+  # A star cut back out of a mask stays, with its own light only: of the
+  # moving star's halo under it, the part to go is what that halo is around
+  # it, carried across. So the halo moves on whole, and leaves no pale disc
+  # around the star that stays.
+  q rank cut.v cutg.v 5 5 24
+  q boolean cutg.v known.v cutk.v or
+  q linear -- cutk.v hw0.v -0.00392156862745 1
+  q subtract in.v pf0.v ab.v                          # the image above the smooth fill
+  q multiply ab.v hw0.v hc0.v
+  carry h 6 4
+  q relational hf0.v ab.v hless.v less                # never more than stands above the sky there
+  q ifthenelse hless.v hf0.v ab.v hmin.v
+  q clamp hmin.v under.v --min 0 --max 255
+  # What goes where nothing is cut out: the image down to the fill, but
+  # only where it stands above the smooth fill (its three colours' mean,
+  # smoothed a little so grain doesn't decide pixel by pixel): fully from
+  # 2.5 levels above and not at all below 0.5. Where the image is no
+  # brighter than the sky carried across there is no star light to take,
+  # and the base keeps the image as it is: a mask drawn wide costs nothing,
+  # and the base is nowhere brighter than the image by more than a little
+  # grain.
+  q bandmean ab.v abm.v
+  q gaussblur abm.v abb.v 1.5
+  q linear -- abb.v abt.v 0.5 -0.25
+  q clamp abt.v share.v --min 0 --max 1
+  q subtract in.v fillt.v abf.v
+  q multiply abf.v share.v abs.v
+  q clamp abs.v abp.v --min 0 --max 255
+  q gaussblur cut.v cutf.v 2
+  q ifthenelse cutf.v under.v abp.v lift.v --blend
+  q multiply lift.v anys.v lifts.v
+  q linear lifts.v liftm.v 0.003921568627 0
+  q subtract in.v liftm.v bl.v
+  q cast bl.v base.v uchar
+  q linear --uchar -- cutf.v keepf.v -1 255
+  q multiply anys.v keepf.v anyp.v
+  q linear --uchar -- anyp.v anyf.v 0.003921568627 0
+  q subtract in.v base.v above.v
+  q bandjoin "anyf.v anyf.v anyf.v" white.v           # a saturated star: white, as far as its mask goes
+  q relational_const in.v sat.v moreeq 250
+  q ifthenelse sat.v white.v above.v lightf.v
+  q linear --uchar lightf.v light.v 1 0
+  # Each plane: the light the base lost under its own stars' masks. That is
+  # nothing at a mask's faded edge, so the mask is taken whole here.
+  for i in "${!plane_names[@]}"; do
+    n=$((i + 1))
+    q multiply light.v "mask$n.v" "prod$n.v"
+    q linear --uchar -- "prod$n.v" "plane$n.v" 0.003921568627 0
+  done
+  if (( ${#plane_names[@]} == 0 )); then q copy in.v base.v; fi
+  else
+  step "filling in behind the stars"
+  q relational_const labels.v any.v more 0
+  q shrink any.v anyq.v "$sky_shrink" "$sky_shrink"
   q rank anyq.v anyd.v 5 5 24
   q linear --uchar -- anyd.v wq.v -1 255           # 255 where no star, 0 under one
   q multiply s.v wq.v swq.v
@@ -170,7 +342,7 @@ if [[ -f $out/$name-gaia.csv ]]; then
   q relational_const d1.v near1.v more 60; q relational_const d2.v near2.v more 8
   q ifthenelse near2.v f2.v bs.v f2b.v            # very wide holes fall back to the sky estimate
   q ifthenelse near1.v f1.v f2b.v fq.v
-  q resize fq.v fu.v 4 --kernel linear
+  q resize fq.v fu.v "$sky_shrink" --kernel linear
   q embed fu.v fill.v 0 0 "$W" "$H" --extend copy
   q subtract in.v fill.v above.v
   q linear --uchar -- above.v light.v 1 -6         # starlight clearly above its surroundings
@@ -207,6 +379,7 @@ if [[ -f $out/$name-gaia.csv ]]; then
     q gaussblur any.v anyf.v 1.2                    # the masks, feathered like the planes'
     q ifthenelse anyf.v fillt.v in.v bl.v --blend
     q cast bl.v base.v uchar
+  fi
   fi
 else
   step "no $name-gaia.csv: one plane of every star, floating in front"
