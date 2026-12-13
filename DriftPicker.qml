@@ -17,6 +17,11 @@ import "Drift.js" as Drift
 // picture is shown on Enter (or a click on it); a setting takes effect at once.
 // Everything is written to ~/.config/omadrift/config.json, which the service
 // follows live.
+//
+// With more than one screen, "Span screens" shows one still across the screens
+// that share a choice, and "Arrange" shrinks the picker to a small panel in
+// which the screens are moved and resized until the picture lines up across
+// their edges; the real screens follow as it is done.
 Item {
   id: root
 
@@ -37,10 +42,12 @@ Item {
     if (service) service.lookForImages()
     target = ""
     zone = 0
+    arranging = false
     selectShown()
     opened = true
   }
   function close() { opened = false }
+  onOpenedChanged: if (!opened) endArrange()
   // Closed from inside: the shell is told, so it forgets the picker is open.
   function dismiss() {
     opened = false
@@ -59,7 +66,10 @@ Item {
   readonly property var screenNames: scenes.map(function(s) { return s.name })
   // The screen a choice is for; "" for all of them.
   property string target: ""
-  onScreenNamesChanged: if (target !== "" && screenNames.indexOf(target) < 0) target = ""
+  onScreenNamesChanged: {
+    if (target !== "" && screenNames.indexOf(target) < 0) target = ""
+    endArrange()
+  }
   readonly property var targetScenes: scenes.filter(function(s) { return root.target === "" || s.name === root.target })
   // The screen the settings rows speak for: the one picked, else the first
   // that drifts, else the first.
@@ -79,6 +89,142 @@ Item {
     target = all[(all.indexOf(target) + step + all.length) % all.length]
     if (!browsing) selectShown()
   }
+
+  // ---------- One picture across the screens ----------
+  //
+  // The service's wall (Drift.wall): every screen's rectangle on it, which
+  // screens share one picture (the members) and the box around those.
+  readonly property bool spanOn: settings.installed && settings.config.span === true
+  readonly property var wall: service ? service.wallNow : ({ members: [], rects: ({}), bounds: null })
+  function toggleSpan() {
+    if (screenNames.length < 2) return
+    if (spanOn) endArrange()
+    settings.change("", { span: !spanOn }, screenNames)
+  }
+  function boxAround(names) {
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (var name of names) {
+      var r = wall.rects[name]
+      if (!r) continue
+      x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y)
+      x1 = Math.max(x1, r.x + r.width); y1 = Math.max(y1, r.y + r.height)
+    }
+    return x1 > x0 ? Qt.rect(x0, y0, x1 - x0, y1 - y0) : Qt.rect(0, 0, 0, 0)
+  }
+  // The span as the miniatures show it: the screens sharing a picture now,
+  // or, with a picture paged to, the ones that would once it is shown. Shown
+  // on every screen, all of them share it; shown on one, that one leaves.
+  readonly property var preview: {
+    var names = wall.members
+    if (spanOn && browsing && entry && entry.here && !shownAlready) {
+      if (target === "") names = screenNames.length > 1 ? screenNames : []
+      else {
+        names = names.filter(function(n) { return n !== root.target })
+        if (names.length < 2) names = []
+      }
+    }
+    return { names: names, box: boxAround(names) }
+  }
+  // Where a screen sits in the miniatures: on the wall while pictures are
+  // spanned, else as the compositor has it.
+  function deskRect(scene) {
+    var r = spanOn ? wall.rects[scene.name] : null
+    return r || scene.modelData
+  }
+  // The still the members show between them; null when it is something else.
+  readonly property var spanEntry: {
+    for (var s of scenes) {
+      if (wall.members.indexOf(s.name) < 0) continue
+      var i = s.show === "photo" ? indexOfKey(keyOf(s)) : -1
+      return i >= 0 ? entries[i] : null
+    }
+    return null
+  }
+  // What every screen shares is a drifting image, which is not spanned yet.
+  readonly property bool spanWaits: spanOn && wall.members.length > 1 && spanEntry === null
+
+  // Arranging: the screens' places on the wall, tried on the real screens as
+  // they are changed (the service's wallDraft) and saved when a drag ends or
+  // the keys rest. `trial` is the arrangement being tried, for every screen.
+  property bool arranging: false
+  property string moving: ""
+  property var trial: null
+  property rect viewBox: Qt.rect(0, 0, 1, 1)
+  function startArrange() {
+    if (!spanOn || screenNames.length < 2 || !service) return
+    var now = {}
+    for (var name of screenNames) {
+      var r = wall.rects[name]
+      if (r) now[name] = { x: r.x, y: r.y, scale: r.scale }
+    }
+    trial = now
+    var own = window.screen ? window.screen.name : ""
+    moving = target !== "" ? target : (screenNames.filter(function(n) { return n !== own })[0] || screenNames[0])
+    hovered = null
+    arranging = true
+    frameView(true)
+  }
+  function endArrange() {
+    if (!arranging) return
+    arranging = false
+    if (saveSoon.running) { saveSoon.stop(); saveTrial() }
+    stopTrying.restart()
+  }
+  function place(name, change) {
+    if (!arranging || !trial || !trial[name]) return
+    var next = Object.assign({}, trial)
+    next[name] = Object.assign({}, trial[name], change)
+    trial = next
+    service.wallDraft = next
+  }
+  function saveTrial() {
+    if (trial) settings.write(Drift.withWall(settings.fresh(), "", trial))
+    frameView(false)
+  }
+  function nudge(dx, dy) {
+    var r = wall.rects[moving]
+    if (!r) return
+    place(moving, { x: r.x + dx, y: r.y + dy })
+    saveSoon.restart()
+  }
+  // Larger or smaller by a share of its size, its centre where it was.
+  function resize(name, by) {
+    var r = wall.rects[name]
+    if (!r) return
+    place(name, Drift.wallResized(r, r.scale * (1 + by)))
+    saveSoon.restart()
+  }
+  // Back to where the screens sit with nothing arranged by hand.
+  function resetArrange() {
+    if (!arranging) return
+    saveSoon.stop()
+    trial = service.wallDefaults()
+    service.wallDraft = trial
+    settings.write(Drift.withWall(settings.fresh(), "", null))
+    frameView(true)
+  }
+  function nextMoving(step) {
+    var i = screenNames.indexOf(moving)
+    moving = screenNames[(i + step + screenNames.length) % screenNames.length]
+  }
+  // The part of the wall the arrange view shows: every screen with room
+  // around it. Kept while a screen is dragged, so nothing shifts under the
+  // pointer, and taken again when a screen has left it or it has grown far
+  // too large.
+  function frameView(always) {
+    var all = boxAround(screenNames)
+    if (!(all.width > 0)) return
+    var v = viewBox
+    var inside = all.x >= v.x && all.y >= v.y && all.x + all.width <= v.x + v.width && all.y + all.height <= v.y + v.height
+    var loose = all.width < 0.55 * v.width && all.height < 0.55 * v.height
+    if (!always && inside && !loose) return
+    var room = 0.07 * Math.max(all.width, all.height)
+    viewBox = Qt.rect(all.x - room, all.y - room, all.width + 2 * room, all.height + 2 * room)
+  }
+  Timer { id: saveSoon; interval: 350; onTriggered: root.saveTrial() }
+  // The saved arrangement has reached the service by now: stop trying.
+  Timer { id: stopTrying; interval: 900; onTriggered: if (!root.arranging && root.service) root.service.wallDraft = null }
+  readonly property string arrangeHint: "Drag a screen · wheel resizes · Tab screen · arrows nudge (Shift 10) · + − size (Shift more) · 0 reset · Esc done"
 
   // ---------- Pictures ----------
 
@@ -169,7 +315,15 @@ Item {
 
   // ---------- Settings ----------
 
-  readonly property var rows: [
+  readonly property var rows: {
+    var switches = [
+      { value: "on", label: "Drift on", tip: "Omadrift on or off for every screen. Off shows the usual wallpaper. (o)" },
+      { value: "behindWindows", label: "Behind windows", tip: "Keep drifting under tiled windows too; costs a redraw every frame there. (w)" } ]
+    if (screenNames.length > 1) switches.push({ value: "span", label: "Span screens",
+      tip: "One still across the screens that share a choice, each showing its part of it. (s)" })
+    if (screenNames.length > 1 && spanOn) switches.push({ value: "arrange", label: "Arrange",
+      tip: "Move and resize the screens until the picture lines up across their edges. (r)" })
+    return [
     { key: "speed", label: "Speed", options: [
       { value: 0, label: "Still", tip: "The view holds where it is. With depth on, the stars still shift a little." },
       { value: 1, label: "Barely", tip: "The slowest pan: you have to watch for it." },
@@ -196,10 +350,9 @@ Item {
       { value: "balanced", label: "Balanced", tip: "Redraws about 60 times a second." },
       { value: "efficient", label: "Efficient", tip: "Redraws only as often as the motion needs." },
       { value: "light", label: "Light", tip: "As Efficient, with depth off: the least power." } ] },
-    { key: "switches", label: "", options: [
-      { value: "on", label: "Drift on", tip: "Omadrift on or off for every screen. Off shows the usual wallpaper. (o)" },
-      { value: "behindWindows", label: "Behind windows", tip: "Keep drifting under tiled windows too; costs a redraw every frame there. (w)" } ] }
-  ]
+    { key: "switches", label: "", options: switches }
+    ]
+  }
   // Rows as the two columns show them: three on the left, three on the right.
   readonly property var columns: [[0, 1, 2], [3, 4, 5]]
 
@@ -228,7 +381,8 @@ Item {
   }
   function isOn(row, index) {
     if (row.key !== "switches") return index === currentIndex(row)
-    return row.options[index].value === "on" ? settings.on : settings.behindWindows
+    var which = row.options[index].value
+    return which === "on" ? settings.on : which === "behindWindows" ? settings.behindWindows : which === "span" ? spanOn : false
   }
   // A setting that can't be chosen: nothing drifting to set it for, a zoom the
   // tiles or the screen don't allow, depth without the layers.
@@ -243,6 +397,8 @@ Item {
     if (!usable(row, option)) return
     if (row.key === "switches") {
       if (option.value === "on") settings.toggle()
+      else if (option.value === "span") toggleSpan()
+      else if (option.value === "arrange") startArrange()
       else settings.set({ behindWindows: !settings.behindWindows })
       return
     }
@@ -252,7 +408,13 @@ Item {
   }
   // What a choice comes to, in figures, for the line under the settings.
   function figure(row, option) {
-    if (!lead || lead.show !== "drift") return row.key === "switches" ? "" : "Nothing drifts on " + (target || "these screens") + "."
+    if (row.key === "switches") {
+      if (option.value !== "span" && option.value !== "arrange") return ""
+      // Said plainly: a drifting image is not spanned yet.
+      if (spanWaits || (entry && entry.kind === "drift")) return "Stills only for now: a drifting image still drifts on each screen by itself."
+      return spanOn && wall.members.length < 2 ? "No screens share a picture now: show one on all screens." : ""
+    }
+    if (!lead || lead.show !== "drift") return "Nothing drifts on " + (target || "these screens") + "."
     if (row.key === "speed") return option.value === 0 ? "" : option.value + " pixels a second."
     if (row.key === "depth") {
       if (option.value === 0) return ""
@@ -305,7 +467,29 @@ Item {
     if (zone === 0) show(entry)
     else choose(cursorRow, cursorOption)
   }
+  // While arranging: Tab or a digit picks a screen, the arrows move it, plus
+  // and minus resize it, 0 puts every screen back, Esc or Enter is done.
+  function arrangeKey(event) {
+    var k = Util.readingKey(event), text = String(event.text || "").toLowerCase()
+    var plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+    var shift = !!(event.modifiers & Qt.ShiftModifier)
+    var far = shift ? 10 : 1, much = shift ? 0.01 : 0.001
+    event.accepted = true
+    if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) endArrange()
+    else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && shift)) nextMoving(-1)
+    else if (event.key === Qt.Key_Tab) nextMoving(1)
+    else if (k === Qt.Key_Left || (plain && text === "h")) nudge(-far, 0)
+    else if (k === Qt.Key_Right || (plain && text === "l")) nudge(far, 0)
+    else if (event.key === Qt.Key_Up || (plain && text === "k")) nudge(0, -far)
+    else if (event.key === Qt.Key_Down || (plain && text === "j")) nudge(0, far)
+    else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) resize(moving, much)
+    else if (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore) resize(moving, -much)
+    else if (event.key === Qt.Key_0) resetArrange()
+    else if (plain && /^[1-9]$/.test(text) && Number(text) <= screenNames.length) moving = screenNames[Number(text) - 1]
+    else event.accepted = false
+  }
   function key(event) {
+    if (arranging) { arrangeKey(event); return }
     var k = Util.readingKey(event), text = String(event.text || "").toLowerCase()
     var plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
     event.accepted = true
@@ -323,6 +507,8 @@ Item {
     else if (event.key === Qt.Key_End) { zone = 0; at = Math.max(0, entries.length - 1); browsing = true }
     else if (plain && text === "o") settings.toggle()
     else if (plain && text === "w") settings.set({ behindWindows: !settings.behindWindows })
+    else if (plain && text === "s" && screenNames.length > 1) toggleSpan()
+    else if (plain && text === "r" && screenNames.length > 1 && spanOn) startArrange()
     else if (plain && text === "a") { target = ""; if (!browsing) selectShown() }
     else if (plain && /^[1-9]$/.test(text) && Number(text) <= screenNames.length) pickScreen(screenNames[Number(text) - 1])
     else event.accepted = false
@@ -337,7 +523,8 @@ Item {
       var extra = figure(at.row, at.option)
       return at.option.tip + (extra ? " " + extra : "")
     }
-    return "←→ pictures · Enter show" + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · o on/off · Esc close"
+    return "←→ pictures · Enter show" + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · o on/off"
+      + (screenNames.length > 1 ? " · s span" + (spanOn ? " · r arrange" : "") : "") + " · Esc close"
   }
 
   OverlayWindow {
@@ -356,12 +543,19 @@ Item {
     readonly property real skew: u(23)
 
     // A click of any button on the desktop around the picker closes it.
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: root.dismiss() }
+    // While arranging it is only done with that.
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.AllButtons
+      onClicked: root.arranging ? root.endArrange() : root.dismiss()
+    }
 
     Item {
       id: stage
       anchors.centerIn: parent
-      width: Math.min(window.width - window.u(48), window.u(1320))
+      // Arranging, a small panel in the middle: the screen's edges, where
+      // the picture has to meet the next screen's, stay in view.
+      width: Math.min(window.width - window.u(48), window.u(root.arranging ? 860 : 1320))
       height: layout.height
       focus: true
       Keys.onPressed: function(event) { regain.tries = 0; root.key(event) }
@@ -407,6 +601,7 @@ Item {
         // ---------- The row of pictures ----------
         Item {
           id: carousel
+          visible: !root.arranging
           width: parent.width
           height: window.cardH
           readonly property real middleX: Math.round((width - window.cardW) / 2)
@@ -534,6 +729,7 @@ Item {
         // On a plate of its own: the desktop behind it may be anything.
         Rectangle {
           id: caption
+          visible: !root.arranging
           anchors.horizontalCenter: parent.horizontalCenter
           width: Math.min(parent.width, Math.max(captionTitle.implicitWidth, captionLine.implicitWidth) + 2 * window.u(18))
           height: captionColumn.height + 2 * window.u(7)
@@ -587,6 +783,7 @@ Item {
         // ---------- The screens, and the settings ----------
         Rectangle {
           id: sheet
+          visible: !root.arranging
           anchors.horizontalCenter: parent.horizontalCenter
           width: Math.min(parent.width, window.u(1020))
           height: sheetColumn.height + 2 * window.u(16)
@@ -613,7 +810,7 @@ Item {
               readonly property rect bounds: {
                 var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
                 for (var s of root.scenes) {
-                  var g = s.modelData
+                  var g = root.deskRect(s)
                   x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y)
                   x1 = Math.max(x1, g.x + g.width); y1 = Math.max(y1, g.y + g.height)
                 }
@@ -636,10 +833,16 @@ Item {
                   readonly property string shownKey: root.keyOf(scene)
                   readonly property var pending: root.browsing && included && root.entry && root.entry.here && root.entry.key !== shownKey ? root.entry : null
                   readonly property var showing: pending || root.entries[Math.max(0, root.indexOfKey(shownKey))] || null
-                  x: desk.inset + Math.round((scene.modelData.x - desk.bounds.x) * desk.ratio)
-                  y: Math.round((scene.modelData.y - desk.bounds.y) * desk.ratio)
-                  width: Math.round(scene.modelData.width * desk.ratio) - window.u(4)
-                  height: Math.round(scene.modelData.height * desk.ratio) - window.u(4)
+                  readonly property var place: root.deskRect(scene)
+                  // One of the screens sharing a still: it shows its part of
+                  // the picture laid over the box around all of them.
+                  readonly property rect box: root.preview.box
+                  readonly property bool spanned: root.spanOn && box.width > 0 && root.preview.names.indexOf(scene.name) >= 0
+                    && !!showing && showing.kind === "photo"
+                  x: desk.inset + Math.round((place.x - desk.bounds.x) * desk.ratio)
+                  y: Math.round((place.y - desk.bounds.y) * desk.ratio)
+                  width: Math.round(place.width * desk.ratio) - window.u(4)
+                  height: Math.round(place.height * desk.ratio) - window.u(4)
 
                   Rectangle {
                     id: glass
@@ -649,12 +852,15 @@ Item {
                     clip: true
 
                     Picture {
-                      anchors.fill: parent
+                      x: mini.spanned ? (mini.box.x - mini.place.x) * desk.ratio : 0
+                      y: mini.spanned ? (mini.box.y - mini.place.y) * desk.ratio : 0
+                      width: mini.spanned ? mini.box.width * desk.ratio : glass.width
+                      height: mini.spanned ? mini.box.height * desk.ratio : glass.height
                       entry: mini.showing
                       glowOf: root.thumbOfImage(mini.scene.plan.image)
                       load: root.opened
-                      decodeWidth: window.u(640)
-                      decodeHeight: window.u(396)
+                      decodeWidth: window.u(mini.spanned ? 1280 : 640)
+                      decodeHeight: window.u(mini.spanned ? 792 : 396)
                       // A drift shows only part of its image: the part in view
                       // now, or the middle at the zoom it would start at.
                       region: mini.showing && mini.showing.kind === "drift" ? root.regionFor(mini.scene, mini.showing, mini.pending !== null, root.tick) : Qt.rect(0, 0, 1, 1)
@@ -719,7 +925,11 @@ Item {
                 width: window.u(130)
                 wrapMode: Text.WordWrap
                 textFormat: Text.PlainText
-                text: root.target === "" ? "Click a screen to set it on its own." : "Click it again for all."
+                text: !root.spanOn ? (root.target === "" ? "Click a screen to set it on its own." : "Click it again for all.")
+                  : root.target !== "" ? "On its own it leaves the shared picture. Click it again for all."
+                  : root.spanWaits ? "Spanning is for stills for now: a drifting image drifts on each screen by itself."
+                  : root.wall.members.length < 2 ? "No screens share a picture now."
+                  : "One picture across them. Click a screen to set it on its own."
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -807,6 +1017,227 @@ Item {
               textFormat: Text.PlainText
               text: root.hint
               color: root.hovered || root.cursorRow ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideRight
+            }
+          }
+        }
+
+        // ---------- Arranging the screens ----------
+        // The wall, as large as the panel allows: the picture across the
+        // screens that share it, and every screen where it sits, to be moved
+        // and resized. The real screens follow.
+        Rectangle {
+          id: arrangeSheet
+          visible: root.arranging
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: parent.width
+          height: arrangeColumn.height + 2 * window.u(14)
+          color: Commons.Color.popups.background
+          border.color: Commons.Color.popups.border
+          border.width: Math.max(1, Style.normalBorderWidth)
+          radius: Style.cornerRadius
+
+          MouseArea { anchors.fill: parent }
+
+          Column {
+            id: arrangeColumn
+            x: window.u(14)
+            y: window.u(14)
+            width: parent.width - 2 * x
+            spacing: window.u(10)
+
+            Item {
+              width: parent.width
+              height: arrangeTitle.height
+              Text {
+                id: arrangeTitle
+                textFormat: Text.PlainText
+                text: "Arrange screens"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+              Text {
+                anchors { left: arrangeTitle.right; leftMargin: window.u(12); right: parent.right; baseline: arrangeTitle.baseline }
+                textFormat: Text.PlainText
+                text: root.spanEntry ? "Watch the picture where the screens meet, and move or resize a screen until it lines up."
+                  : root.wall.members.length < 2 ? "No screens share a picture now: show a still on all screens to see it line up."
+                  : "Stills only for now: show a still on all screens to see it line up."
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
+              }
+            }
+
+            Item {
+              id: wallView
+              width: parent.width
+              // As tall as the part of the wall in view needs, within reason.
+              height: Math.max(window.u(200), Math.min(window.u(400), Math.round(width * box.height / box.width)))
+              readonly property rect box: root.viewBox
+              // Panel pixels to a wall unit, and where the wall's origin falls.
+              readonly property real ratio: Math.min(width / box.width, height / box.height)
+              readonly property real ox: (width - box.width * ratio) / 2 - box.x * ratio
+              readonly property real oy: (height - box.height * ratio) / 2 - box.y * ratio
+              readonly property var bounds: root.wall.bounds
+              clip: true
+
+              Rectangle { anchors.fill: parent; color: Util.alpha(root.foreground, 0.06); radius: Style.cornerRadius > 0 ? window.u(4) : 0 }
+
+              // The whole picture, faint: what falls between and around the screens.
+              Picture {
+                visible: root.arranging && wallView.bounds !== null && root.spanEntry !== null
+                x: wallView.bounds ? wallView.ox + wallView.bounds.x * wallView.ratio : 0
+                y: wallView.bounds ? wallView.oy + wallView.bounds.y * wallView.ratio : 0
+                width: wallView.bounds ? wallView.bounds.width * wallView.ratio : 0
+                height: wallView.bounds ? wallView.bounds.height * wallView.ratio : 0
+                entry: root.spanEntry
+                load: root.arranging
+                decodeWidth: window.u(1280)
+                decodeHeight: window.u(792)
+                opacity: 0.28
+              }
+
+              Repeater {
+                model: root.arranging ? root.scenes : []
+
+                Item {
+                  id: slab
+                  required property var modelData
+                  readonly property string name: modelData.name
+                  readonly property var place: root.wall.rects[name] || ({ x: 0, y: 0, width: 1, height: 1, scale: 1, member: false })
+                  readonly property bool picked: root.moving === name
+                  x: wallView.ox + place.x * wallView.ratio
+                  y: wallView.oy + place.y * wallView.ratio
+                  width: place.width * wallView.ratio
+                  height: place.height * wallView.ratio
+                  z: picked ? 2 : 1
+
+                  Rectangle {
+                    anchors.fill: parent
+                    color: slab.place.member ? "black" : Util.alpha(Commons.Color.background, 0.8)
+                    clip: true
+
+                    Picture {
+                      visible: slab.place.member && wallView.bounds !== null && root.spanEntry !== null
+                      x: wallView.bounds ? (wallView.bounds.x - slab.place.x) * wallView.ratio : 0
+                      y: wallView.bounds ? (wallView.bounds.y - slab.place.y) * wallView.ratio : 0
+                      width: wallView.bounds ? wallView.bounds.width * wallView.ratio : 0
+                      height: wallView.bounds ? wallView.bounds.height * wallView.ratio : 0
+                      entry: root.spanEntry
+                      load: root.arranging
+                      decodeWidth: window.u(1280)
+                      decodeHeight: window.u(792)
+                    }
+                  }
+                  Rectangle {
+                    anchors.fill: parent
+                    color: "transparent"
+                    border.width: slab.picked ? 2 : 1
+                    border.color: slab.picked ? Commons.Color.accent : Util.alpha(root.foreground, slabMouse.containsMouse ? 0.7 : 0.4)
+                  }
+                  Rectangle {
+                    x: window.u(4)
+                    y: window.u(4)
+                    width: slabLabel.implicitWidth + window.u(8)
+                    height: slabLabel.implicitHeight + window.u(4)
+                    radius: Style.cornerRadius > 0 ? window.u(3) : 0
+                    color: Util.alpha(Commons.Color.popups.background, 0.8)
+                    Text {
+                      id: slabLabel
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: (root.screenNames.indexOf(slab.name) + 1) + " · " + slab.name + (slab.place.member ? "" : " · own picture")
+                      color: slab.picked ? root.foreground : root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+                  MouseArea {
+                    id: slabMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    // Where the drag began, in the view, and the screen's place then.
+                    property point from
+                    property point start
+                    onPressed: function(mouse) {
+                      root.moving = slab.name
+                      from = mapToItem(wallView, mouse.x, mouse.y)
+                      start = Qt.point(slab.place.x, slab.place.y)
+                    }
+                    onPositionChanged: function(mouse) {
+                      if (!pressed) return
+                      var now = mapToItem(wallView, mouse.x, mouse.y)
+                      var x = start.x + (now.x - from.x) / wallView.ratio, y = start.y + (now.y - from.y) / wallView.ratio
+                      // Comes to rest against a neighbour's edge or level with it; Shift moves it freely.
+                      var reach = mouse.modifiers & Qt.ShiftModifier ? 0 : 7 / wallView.ratio
+                      root.place(slab.name, Drift.wallSnap(root.wall.rects, slab.name, x, y, reach))
+                    }
+                    onReleased: { saveSoon.stop(); root.saveTrial() }
+                    onWheel: function(wheel) {
+                      root.moving = slab.name
+                      root.resize(slab.name, wheel.angleDelta.y / 120 * (wheel.modifiers & Qt.ShiftModifier ? 0.02 : 0.005))
+                    }
+                  }
+                }
+              }
+            }
+
+            Item {
+              width: parent.width
+              height: Style.spacing.controlHeight
+
+              Text {
+                anchors { left: parent.left; right: arrangeButtons.left; rightMargin: window.u(10); verticalCenter: parent.verticalCenter }
+                textFormat: Text.PlainText
+                text: {
+                  var r = root.wall.rects[root.moving]
+                  if (!r) return ""
+                  return root.moving + " · at " + Math.round(r.x * 10) / 10 + ", " + Math.round(r.y * 10) / 10
+                    + " · size " + Math.round(r.scale * 1000) / 10 + "%"
+                }
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+              }
+              Row {
+                id: arrangeButtons
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: window.u(6)
+                Button {
+                  text: "Reset"
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  horizontalPadding: Style.spacing.md
+                  onClicked: root.resetArrange()
+                }
+                Button {
+                  text: "Done"
+                  bordered: true
+                  selected: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  horizontalPadding: Style.spacing.md
+                  onClicked: root.endArrange()
+                }
+              }
+            }
+
+            Text {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              textFormat: Text.PlainText
+              text: root.arrangeHint
+              color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight
