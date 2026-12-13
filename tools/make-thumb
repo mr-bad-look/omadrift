@@ -1,0 +1,44 @@
+#!/bin/bash
+# Make the small picture of a drift image that the picker shows:
+#   tools/make-thumb <name>
+# Reads the image's tiles in ~/.local/share/omadrift (tools/make-tiles) and
+# writes images/<name>.jpg, 1024 pixels wide: the part of the image the view
+# travels over, without the empty borders.
+set -euo pipefail
+
+name=${1:?usage: make-thumb <name>}
+[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Odd name: $name" >&2; exit 1; }
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+share="$HOME/.local/share/omadrift"
+[[ -f $share/$name.dzi ]] || { echo "No tiles for $name in $share (tools/make-tiles)" >&2; exit 1; }
+command -v vips >/dev/null || { echo "Needs vips." >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$here/images"
+
+# The level at least 2048 pixels wide, its tiles in rows, and the content
+# rectangle scaled to it.
+read -r level cols rows x y w h < <(python3 -I - "$share/$name.dzi" "$share/$name.drift.json" <<'PY'
+import json, math, os, re, sys
+t = open(sys.argv[1]).read()
+width, height = (int(re.search(r'%s="(\d+)"' % k, t).group(1)) for k in ("Width", "Height"))
+tile = int(re.search(r'TileSize="(\d+)"', t).group(1))
+top = math.ceil(math.log2(max(width, height)))
+level = top
+while level > 0 and math.ceil(width / 2 ** (top - level + 1)) >= 2048: level -= 1
+shift = 2 ** (top - level)
+lw, lh = math.ceil(width / shift), math.ceil(height / shift)
+c = {"x": 0, "y": 0, "width": width, "height": height}
+if os.path.exists(sys.argv[2]):
+    c = json.load(open(sys.argv[2])).get("content") or c
+x0, y0 = math.ceil(c["x"] / shift), math.ceil(c["y"] / shift)
+x1, y1 = min(lw, (c["x"] + c["width"]) // shift), min(lh, (c["y"] + c["height"]) // shift)
+print(level, math.ceil(lw / tile), math.ceil(lh / tile), x0, y0, x1 - x0, y1 - y0)
+PY
+)
+tiles=()
+for ((r = 0; r < rows; r++)); do for ((c = 0; c < cols; c++)); do tiles+=("$share/${name}_files/$level/${c}_$r.jpg"); done; done
+vips arrayjoin "${tiles[*]}" "$work/level.v" --across "$cols" 2>/dev/null
+vips crop "$work/level.v" "$work/content.v" "$x" "$y" "$w" "$h" 2>/dev/null
+vips thumbnail "$work/content.v" "$here/images/$name.jpg[Q=86,strip,optimize_coding]" 1024 --height 100000 --size down 2>/dev/null
+echo "$here/images/$name.jpg: $(vipsheader "$here/images/$name.jpg" 2>/dev/null | sed 's/^[^:]*: //; s/ uchar.*//'), $(du -h "$here/images/$name.jpg" | cut -f1)"

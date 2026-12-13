@@ -445,4 +445,15 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.deepStrictEqual([list[1].thumb, list[1].group], ["", ""], "a thumb that leaves the folder, a group that isn't plain")
 }
 
+// The images known by name.
+{
+  const list = D.imageList({ images: [
+    { name: "gum31", title: "Gum 31", telescope: "Roman", credit: "NASA", zoom: 0.5, thumb: "gum31.jpg", download: "410 MB" },
+    { name: "../x", title: "no" }, { name: "b", zoom: 7, thumb: "../b.jpg" }, "junk" ] })
+  assert.strictEqual(list.length, 2)
+  assert.deepStrictEqual(list[0], { name: "gum31", title: "Gum 31", telescope: "Roman", credit: "NASA", about: "", download: "410 MB", zoom: 0.5, thumb: "gum31.jpg" })
+  assert.deepStrictEqual([list[1].title, list[1].zoom, list[1].thumb], ["b", 0.5, ""])
+  assert.deepStrictEqual(D.imageList(null), [])
+}
+
 console.log("drift: ok")

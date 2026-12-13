@@ -1,0 +1,24 @@
+{
+  "images": [
+    {
+      "name": "gum31",
+      "title": "Gum 31",
+      "telescope": "Roman Space Telescope",
+      "credit": "NASA, STScI, Caltech/IPAC",
+      "about": "A star-forming cloud in Carina, 7,500 light-years away, in 1.3 billion pixels.",
+      "zoom": 0.5,
+      "thumb": "gum31.jpg",
+      "download": "410 MB"
+    },
+    {
+      "name": "cosmic-cliffs",
+      "title": "Cosmic Cliffs",
+      "telescope": "Webb Space Telescope",
+      "credit": "NASA, ESA, CSA, and STScI",
+      "about": "The edge of the same cloud, Gum 31, as Webb's infrared camera saw it.",
+      "zoom": 1,
+      "thumb": "cosmic-cliffs.jpg",
+      "download": ""
+    }
+  ]
+}

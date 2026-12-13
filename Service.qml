@@ -81,6 +81,53 @@ Item {
     return null
   }
 
+  // The images Omadrift knows by name (images/index.json, beside this file),
+  // for the picker: what each is, whether its tiles are on this machine and
+  // whether its depth layers are.
+  readonly property string pluginDir: String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")
+  WatchedFile { id: catalogueFile; path: root.pluginDir + "images/index.json" }
+  readonly property var catalogue: {
+    try { return Drift.imageList(JSON.parse(catalogueFile.text || "null")) } catch (e) { return [] }
+  }
+  property int imagesChecked: 0
+  Instantiator {
+    id: imageFiles
+    model: root.catalogue
+    delegate: QtObject {
+      required property var modelData
+      readonly property WatchedFile dzi: WatchedFile { path: root.share + modelData.name + ".dzi" }
+      readonly property WatchedFile depth: WatchedFile { path: root.share + modelData.name + "-depth.json" }
+      readonly property bool here: Drift.parseDzi(dzi.text) !== null
+      readonly property bool layers: here && depth.text.trim() !== ""
+    }
+    onObjectAdded: root.imagesChecked++
+    onObjectRemoved: root.imagesChecked++
+  }
+  readonly property var images: {
+    var out = [], n = root.imagesChecked
+    for (var i = 0; i < imageFiles.count; i++) {
+      var f = imageFiles.objectAt(i)
+      if (!f) continue
+      var entry = Object.assign({}, f.modelData)
+      entry.here = f.here
+      entry.layers = f.layers
+      entry.thumbPath = entry.thumb !== "" ? root.pluginDir + "images/" + entry.thumb : ""
+      out.push(entry)
+    }
+    return out
+  }
+  // Tiles fetched since the shell started are not watched yet: look again.
+  function lookForImages() {
+    for (var i = 0; i < imageFiles.count; i++) {
+      var f = imageFiles.objectAt(i)
+      if (f && !f.here) { f.dzi.reread(); f.depth.reread() }
+    }
+    if (root.photos.length === 0) photosFile.reread()
+  }
+
+  // Every connected screen's scene (below), for the picker.
+  readonly property var sceneList: scenes.instances
+
   // Held still: for now (drift pause, until the shell restarts) or for good
   // ("paused": true in the settings).
   property bool paused: false
@@ -226,6 +273,7 @@ Item {
       out.videoPaused = root.hidingStock && root.pauseVideo
       out.photos = root.photos.map(function(p) { return { name: p.name, title: p.title, credit: p.credit, group: p.group, file: p.file, thumb: p.thumb } })
       out.share = root.share
+      out.images = root.images.map(function(i) { return { name: i.name, title: i.title, telescope: i.telescope, here: i.here, layers: i.layers } })
       out.monitors = monitors
       out.screens = screens
       return JSON.stringify(out)
@@ -445,6 +493,15 @@ Item {
           if (scene.wantsDrift && !scene.driftShown && scene.info && ++waits < 5) restart()
           else scene.stillStays = false
         }
+      }
+
+      // The part of its image a drifting screen is looking at now, as shares of
+      // the image's width and height; null when it isn't drifting.
+      function lookingAt() {
+        var panel = driftPanels.instances.length > 0 ? driftPanels.instances[0] : null
+        if (!panel || !levelSize) return null
+        return { x: panel.now.view.x / levelSize.width, y: panel.now.view.y / levelSize.height,
+                 width: panel.screenW / levelSize.width, height: panel.screenH / levelSize.height }
       }
 
       // What this screen is doing, for `omarchy-shell omadrift status`.

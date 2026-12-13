@@ -355,6 +355,26 @@ function photoList(index) {
   return out
 }
 
+// The images Omadrift knows by name, from images/index.json beside the
+// plugin: only entries with a plain name are kept, their text cut to a
+// sensible length. `zoom` is the zoom an image is first shown at, `thumb` a
+// small copy for the picker (a file beside the index), `download` what
+// fetching its tiles costs, in words.
+function imageList(index) {
+  var list = index && Array.isArray(index.images) ? index.images : []
+  var out = []
+  function text(v, most) { return typeof v === "string" ? v.slice(0, most) : "" }
+  for (var i = 0; i < list.length && out.length < 32; i++) {
+    var p = list[i]
+    if (!p || typeof p.name !== "string" || !PLAIN_NAME.test(p.name)) continue
+    out.push({ name: p.name, title: text(p.title, 60) || p.name, telescope: text(p.telescope, 60),
+               credit: text(p.credit, 400), about: text(p.about, 240), download: text(p.download, 40),
+               zoom: p.zoom > 0 && p.zoom <= 1 ? Number(p.zoom) : 0.5,
+               thumb: typeof p.thumb === "string" && PLAIN_NAME.test(p.thumb) ? p.thumb : "" })
+  }
+  return out
+}
+
 // ---------- What each screen shows ----------
 //
 // Every screen shows one of: "drift" (an image, drifting), "photo" (a still
@@ -468,7 +488,7 @@ function mixed(config, connected, key) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
+  module.exports = { imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
                      driftScreens: driftScreens, toggleScreen: toggleScreen, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
                      frame: frame, frameTime: frameTime, redrawRate: redrawRate, frameSkip: frameSkip, pacingBin: pacingBin, STEP_PX: STEP_PX, MIN_FPS: MIN_FPS, ease: ease, rampToward: rampToward, EASE_SECONDS: EASE_SECONDS, dolly: dolly, DOLLY_PERIOD: DOLLY_PERIOD, DOLLY_AMOUNT: DOLLY_AMOUNT, LOOP_PX: LOOP_PX, fastest: fastest,
