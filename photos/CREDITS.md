@@ -57,5 +57,12 @@ which the picker shows beside it. None of them is covered by Omadrift's own lice
 
 ## Flight
 
-- **SR-71 Blackbird.** Credit: USAF/Judson Brohmer. US government work, not copyrighted; credit requested. [Source](https://www.nasa.gov/image-article/sr-71-blackbird-9/) (resized).
+- **SR-71 above the clouds.** Credit: U.S. Air Force / Staff Sgt. Michael Haggerty (U.S. National Archives, 6401505). US Air Force photo, use unrestricted (U.S. National Archives). [Source](https://catalog.archives.gov/id/6401505) (resized).
+- **SR-71 Blackbird.** Credit: U.S. Air Force / Tech. Sgt. Michael Haggerty (U.S. National Archives, 6438050). US Air Force photo, use unrestricted (U.S. National Archives). [Source](https://catalog.archives.gov/id/6438050) (resized).
+- **SR-71 and F-16XL.** Credit: NASA. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/EC95-43024-2) (resized).
+- **XB-70 Valkyrie.** Credit: NASA Photo. US government work, not copyrighted; credit requested. [Source](https://www.nasa.gov/image-article/level-cruise-flight-mode-xb-70/) (resized).
+- **ER-2 at altitude.** Credit: NASA/Carla Thomas. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/EC97-44304-8) (resized).
+- **X-59.** Credit: NASA/Jim Ross. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/AFRC2026-0131-29) (resized).
+- **Enterprise flies free.** Credit: NASA. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/EC77-8611) (resized).
+- **Endeavour on the 747.** Credit: NASA/Jim Ross. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/ED12-0317-073) (resized).
 - **X-15.** Credit: NASA Photo. US government work, not copyrighted; credit requested. [Source](https://www.nasa.gov/image-article/x-15-ship-3-launched-over-delamar-lake-nv/) (resized, cropped).

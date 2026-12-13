@@ -535,16 +535,107 @@
    ]
   },
   {
-   "name": "sr71-blackbird-ec94-42883-2",
+   "name": "sr71b-above-clouds-usaf-1984",
+   "title": "SR-71 above the clouds",
+   "group": "aerospace",
+   "credit": "U.S. Air Force / Staff Sgt. Michael Haggerty (U.S. National Archives, 6401505)",
+   "licence": "US Air Force photo, use unrestricted (U.S. National Archives)",
+   "page": "https://catalog.archives.gov/id/6401505",
+   "url": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DF-ST-86-09476.jpeg",
+   "size": [
+    3000,
+    2016
+   ]
+  },
+  {
+   "name": "sr71a-head-on-usaf-1988",
    "title": "SR-71 Blackbird",
    "group": "aerospace",
-   "credit": "USAF/Judson Brohmer",
+   "credit": "U.S. Air Force / Tech. Sgt. Michael Haggerty (U.S. National Archives, 6438050)",
+   "licence": "US Air Force photo, use unrestricted (U.S. National Archives)",
+   "page": "https://catalog.archives.gov/id/6438050",
+   "url": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DF-ST-89-06288.jpeg",
+   "size": [
+    2780,
+    1880
+   ]
+  },
+  {
+   "name": "sr71a-with-f16xl-above-clouds",
+   "title": "SR-71 and F-16XL",
+   "group": "aerospace",
+   "credit": "NASA",
    "licence": "US government work, not copyrighted; credit requested",
-   "page": "https://www.nasa.gov/image-article/sr-71-blackbird-9/",
-   "url": "https://www.nasa.gov/wp-content/uploads/2015/06/335692main_EC94-42883-2_full.jpg",
+   "page": "https://images.nasa.gov/details/EC95-43024-2",
+   "url": "https://images-assets.nasa.gov/image/EC95-43024-2/EC95-43024-2~orig.jpg",
    "size": [
     5100,
     4000
+   ]
+  },
+  {
+   "name": "xb70-valkyrie-level-cruise",
+   "title": "XB-70 Valkyrie",
+   "group": "aerospace",
+   "credit": "NASA Photo",
+   "licence": "US government work, not copyrighted; credit requested",
+   "page": "https://www.nasa.gov/image-article/level-cruise-flight-mode-xb-70/",
+   "url": "https://www.nasa.gov/wp-content/uploads/2015/06/359344main_ECN-2128_full.jpg",
+   "size": [
+    5100,
+    4000
+   ]
+  },
+  {
+   "name": "er2-in-flight",
+   "title": "ER-2 at altitude",
+   "group": "aerospace",
+   "credit": "NASA/Carla Thomas",
+   "licence": "US government work, not copyrighted; credit requested",
+   "page": "https://images.nasa.gov/details/EC97-44304-8",
+   "url": "https://images-assets.nasa.gov/image/EC97-44304-8/EC97-44304-8~orig.jpg",
+   "size": [
+    3039,
+    2439
+   ]
+  },
+  {
+   "name": "x59-in-flight",
+   "title": "X-59",
+   "group": "aerospace",
+   "credit": "NASA/Jim Ross",
+   "licence": "US government work, not copyrighted; credit requested",
+   "page": "https://images.nasa.gov/details/AFRC2026-0131-29",
+   "url": "https://images-assets.nasa.gov/image/AFRC2026-0131-29/AFRC2026-0131-29~orig.jpg",
+   "size": [
+    7128,
+    4752
+   ]
+  },
+  {
+   "name": "shuttle-enterprise-free-flight",
+   "title": "Enterprise flies free",
+   "group": "aerospace",
+   "credit": "NASA",
+   "licence": "US government work, not copyrighted; credit requested",
+   "page": "https://images.nasa.gov/details/EC77-8611",
+   "url": "https://images-assets.nasa.gov/image/EC77-8611/EC77-8611~orig.jpg",
+   "size": [
+    5100,
+    4000
+   ]
+  },
+  {
+   "name": "shuttle-endeavour-on-747",
+   "title": "Endeavour on the 747",
+   "group": "aerospace",
+   "credit": "NASA/Jim Ross",
+   "licence": "US government work, not copyrighted; credit requested",
+   "page": "https://images.nasa.gov/details/ED12-0317-073",
+   "url": "https://images-assets.nasa.gov/image/ED12-0317-073/ED12-0317-073~orig.jpg",
+   "size": [
+    6048,
+    4032
    ]
   },
   {
