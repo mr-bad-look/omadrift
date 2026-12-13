@@ -202,9 +202,12 @@ Item {
     // Every member shows the shared image, so any of them knows it.
     var first = root.sceneNamed(wall.members[0])
     if (!first || !first.info) return null
-    return Drift.spanDrift({ info: first.info, content: first.content, maxZoom: first.maxZoom,
-                             topRate: first.topRate, reliefRate: first.reliefRate },
-                           Drift.screenPlan(config, "", root.screenNames).zoom, wall, root.spanScreens)
+    var plan = Drift.spanDrift({ info: first.info, content: first.content, maxZoom: first.maxZoom,
+                                 topRate: first.topRate, reliefRate: first.reliefRate },
+                               Drift.screenPlan(config, "", root.screenNames).zoom, wall, root.spanScreens)
+    // The image it is a plan of: a screen follows it only while it shows that one.
+    if (plan) plan.source = first.source
+    return plan
   }
   // The plan as the settings, the arrangement and the screens connected have
   // it, and the one in use. They part for a moment when a change would have a
@@ -529,8 +532,10 @@ Item {
       // Sharing a drifting image with other screens (spansDrift), the zoom is
       // the sharpest screen's and this screen draws the level its share of the
       // wall needs (spanned.level), at its own scale.
-      readonly property real zoom: spanned ? spanned.lead
-        : Math.min(maxZoom, Math.max(minZoom, motion.zoom > 0 ? Number(motion.zoom) : 0.5))
+      readonly property real zoom: {
+        var mine = spannedNow()
+        return mine ? mine.lead : Math.min(maxZoom, Math.max(minZoom, motion.zoom > 0 ? Number(motion.zoom) : 0.5))
+      }
       // The fastest the view ever moves, in screen pixels per second.
       // 0 holds the view still; depth, if on, keeps moving.
       readonly property real speed: typeof motion.speed === "number" && motion.speed >= 0 ? Math.min(motion.speed, 600) : 2
@@ -565,7 +570,11 @@ Item {
         running: root.switchedOn && scene.show !== "wallpaper" && scene.info === null
         onTriggered: { sidecarFile.reread(); depthFile.reread(); packFile.reread(); dziFile.reread() }
       }
-      readonly property int level: !info ? -1 : spanned ? spanned.level : Drift.levelFor(info, zoom)
+      readonly property int level: {
+        if (!info) return -1
+        var mine = spannedNow()
+        return mine ? mine.level : Drift.levelFor(info, zoom)
+      }
       readonly property var levelSize: info ? Drift.levelSize(info, level) : null
       readonly property int tileSize: info ? info.tileSize : 512
       // Where the view may go: the rectangle make-tiles found free of the
@@ -681,10 +690,16 @@ Item {
       // screen's own. spansDrift says it is to share one; `spanned` follows
       // a moment later where the screens first keep a copy of what they show.
       readonly property bool spansDrift: inSpan && show === "drift"
-      readonly property var spanned: {
-        var plan = show === "drift" ? root.spanPlan : null, mine = plan ? plan.screens[name] : null
+      // The plan is of one image: as another is chosen, the settings arrive
+      // a moment before the plan they come to, and the old plan's level may
+      // be one the new image does not have. So the level and the zoom ask
+      // spannedNow() and not `spanned`, which is a step behind in that moment.
+      function spannedNow() {
+        var plan = show === "drift" && root.spanPlan && root.spanPlan.source === source ? root.spanPlan : null
+        var mine = plan ? plan.screens[name] : null
         return mine ? Object.assign({ lead: plan.zoom, minZoom: plan.minZoom }, mine) : null
       }
+      readonly property var spanned: spannedNow()
       readonly property var motion: spanned ? root.sharedPlan : plan
       // Set by this screen's drift window: it has its desktop in view and
       // something to move, so the spanned screens' clock runs.
@@ -1556,6 +1571,33 @@ Item {
     readonly property string present: sheet ? sheet.list : ""
     readonly property bool listed: sheet === null
       || (sheet.folder === tiles && (present === "" || present.length === level.cols * level.rows))
+    // What says which files the tiles are (the folder, the level, the list)
+    // comes from several places that follow a change one after the other, so
+    // for a moment the folder may be the new image's and the level the old
+    // one's. No tile is asked for until they have all arrived: `steady` goes
+    // false at the first of them and true again once the change has run its
+    // course. (Such a change reloads the tiles in any case, and the panel
+    // keeps its picture from before meanwhile.)
+    property bool steady: true
+    function unsettle() { steady = false; Qt.callLater(grid.settle) }
+    function settle() { steady = true; tileSettled() }
+    // The level and the list are made anew whenever something they are
+    // worked out from changes (the depth setting, say), mostly the same as
+    // before: only a real change counts.
+    property string levelWas: ""
+    property string sheetWas: ""
+    onTilesChanged: unsettle()
+    onLevelChanged: {
+      var now = [level.width, level.height, level.cols, level.rows].join("x")
+      if (now !== levelWas) { levelWas = now; unsettle() }
+    }
+    onFormatChanged: unsettle()
+    onSheetChanged: {
+      var now = sheet ? sheet.folder + "|" + sheet.list : ""
+      if (now !== sheetWas) { sheetWas = now; unsettle() }
+    }
+    onWrapColsChanged: unsettle()
+    onWrapRowsChanged: unsettle()
     signal tileSettled()
 
     readonly property int cols: Drift.slotCount(screenW + 2 * margin, tile, wrapCols > 0 ? wrapCols : level.cols)
@@ -1577,6 +1619,7 @@ Item {
     // Nothing in view is still loading. A tile that failed counts: waiting
     // for it would wait for ever.
     function complete() {
+      if (!steady) return false
       for (var i = 0; i < slots.count; i++) {
         var t = slots.itemAt(i)
         if (!t || (t.inside && t.status !== Image.Ready && t.status !== Image.Error)) return false
@@ -1602,7 +1645,7 @@ Item {
         readonly property int row: Drift.slotTile(Math.floor(index / grid.cols), grid.firstRow, grid.rows)
         readonly property int tileCol: grid.wrapCols > 0 ? Drift.wrapIndex(col, grid.wrapCols) : col
         readonly property int tileRow: grid.wrapRows > 0 ? Drift.wrapIndex(row, grid.wrapRows) : row
-        readonly property bool inside: grid.listed && tileCol < grid.level.cols && tileRow < grid.level.rows
+        readonly property bool inside: grid.steady && grid.listed && tileCol < grid.level.cols && tileRow < grid.level.rows
           && (grid.present === "" || grid.present.charAt(tileRow * grid.level.cols + tileCol) === "1")
 
         x: (col - grid.firstCol) * grid.tile / grid.dpr
