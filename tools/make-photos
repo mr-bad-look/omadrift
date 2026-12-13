@@ -8,6 +8,9 @@
 #   "crop": [x, y, width, height]   the part of the file to use
 #   "fit": "whole"                  show all of it on black, rather than fill
 #                                   the screen and lose its edges
+#   "category": "<name>"            the picker's category for it, where its
+#                                   group's own is wrong (Drift.js: CATEGORIES
+#                                   and GROUP_CATEGORY say which group goes where)
 # Each file is fetched into the downloads folder (default
 # ~/.cache/omadrift/photo-sources) unless it is there already, shrunk to 3840
 # pixels wide, and written with a small copy for the picker into the output
@@ -70,11 +73,13 @@ for p in photos:
              "group": p["group"], "title": p["title"], "credit": p["credit"]}
     if p.get("fit") == "whole":
         entry["fit"] = "whole"
+    if p.get("category"):
+        entry["category"] = p["category"]
     index.append(entry)
 json.dump({"photos": index}, open(sys.argv[2], "w"), indent=2, ensure_ascii=False)
 
 groups = [("roman", "Roman Space Telescope"), ("hubble", "Hubble Space Telescope"), ("webb", "Webb Space Telescope"),
-          ("classic", "Spaceflight"), ("aerospace", "Flight")]
+          ("classic", "Spaceflight"), ("aerospace", "Aerospace")]
 lines = ["# The stills, and whose they are", "",
          "Omadrift's stills are other people's pictures, shown as published apart from being",
          "made smaller (and, where noted, cut to a part). Each keeps its publisher's credit,",

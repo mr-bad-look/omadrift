@@ -30,8 +30,9 @@ yours to sort out (see the [licence](LICENSE)).
   picker.
 - Stops when a window covers the desktop, and then costs nothing.
 - Has a picker, laid out like Omarchy's own for themes and backgrounds: a row of
-  pictures to page through, every connected screen in miniature showing what it would
-  look like, and the settings (speed, depth, zoom, black level, quality) underneath.
+  pictures to page through, a ribbon above it to choose their category (Drift, Space,
+  Spaceflight, Aerospace, or All), every connected screen in miniature showing what it
+  would look like, and the settings (speed, depth, zoom, black level, quality) underneath.
   Right-click the bar button to open it, or bind a key to
   `omarchy-shell omadrift.menu toggle`.
 - Each screen can show something different: a drifting image, a still, a soft glow of

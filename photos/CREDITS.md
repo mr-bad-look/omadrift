@@ -55,7 +55,7 @@ which the picker shows beside it. None of them is covered by Omadrift's own lice
 - **City lights from orbit.** Credit: NASA. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/iss073e0685684) (resized).
 - **Orbital sunrise.** Credit: NASA. US government work, not copyrighted; credit requested. [Source](https://images.nasa.gov/details/iss059e027932) (resized).
 
-## Flight
+## Aerospace
 
 - **SR-71 above the clouds.** Credit: U.S. Air Force / Staff Sgt. Michael Haggerty (U.S. National Archives, 6401505). US Air Force photo, use unrestricted (U.S. National Archives). [Source](https://catalog.archives.gov/id/6401505) (resized).
 - **SR-71 Blackbird.** Credit: U.S. Air Force / Tech. Sgt. Michael Haggerty (U.S. National Archives, 6438050). US Air Force photo, use unrestricted (U.S. National Archives). [Source](https://catalog.archives.gov/id/6438050) (resized).

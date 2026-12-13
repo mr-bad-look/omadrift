@@ -264,11 +264,20 @@ the way Omarchy's own picker for themes and backgrounds is, and it stays loaded 
 opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key binding
 (the name is the old menu's, kept so existing bindings work). From the top:
 
+- **The categories**, a ribbon above the pictures: All, Drift (the drifting images and
+  the glow of their colours), Space (the Roman, Hubble and Webb stills), Spaceflight and
+  Aerospace. The row below holds the pictures of the one chosen. Click one, or press
+  PageUp or PageDown from anywhere; Up from the pictures reaches the ribbon, where Left
+  and Right change the category at once and Down goes back. The picker opens on the
+  category of what the screen shows. Which stills go where is decided in one place
+  (`CATEGORIES` and `GROUP_CATEGORY` in `Drift.js`, by the group each still has in the
+  stills' index); a category with no pictures on the machine is left off the ribbon.
 - **The pictures**, as a row of slanted cards: the drifting images (`images/index.json`,
   each with a small copy in `images/`), then the stills by group, then "Soft glow" and
-  "Usual wallpaper". Left and Right page through them, PageUp and PageDown jump a group,
-  and the row has no ends. A drifting image whose tiles are not on the machine says so
-  and gives its `setup` command.
+  "Usual wallpaper" (which only "All" holds). Left and Right page through them, Home and
+  End go to the first and the last, and the row has no ends: the picture in the middle
+  has as many on its left as on its right. A drifting image whose tiles are not on the
+  machine says so and gives its `setup` command.
 - **Every connected screen in miniature**, placed as the monitors are. A miniature shows
   what its screen shows now; once you page to another picture, the screens the choice is
   for show that one instead, with a dot, until Enter. For a drifting image the miniature
