@@ -1434,22 +1434,46 @@ Item {
 
     readonly property real factor: on ? plane.factor : 0
 
-    WatchedFile { id: indexFile; path: layer.on && layer.plane.index ? layer.plane.index : "" }
+    // Given another file to read (another image's plane), the text is the
+    // old file's for a moment: `indexRead` says which file it is of, so that
+    // one image's tiles are never asked for by another's list.
+    WatchedFile {
+      id: indexFile
+      path: layer.on && layer.plane.index ? layer.plane.index : ""
+      onPathChanged: {
+        layer.indexRead = ""
+        // After the file's own reading, which is also put off until later.
+        Qt.callLater(function() { Qt.callLater(function() { layer.indexRead = indexFile.path }) })
+      }
+      Component.onCompleted: layer.indexRead = path
+    }
+    property string indexRead: ""
     // "" when the plane has every tile (no index); null until the index is read.
-    readonly property var present: {
+    function listNow() {
       if (!on) return null
       if (!plane.index) return ""
+      if (indexRead !== plane.index) return null
       try {
         var j = JSON.parse(indexFile.text || "null")
         var s = j && j.levels ? j.levels[String(panel.levelNumber)] : null
         return typeof s === "string" ? s : null
       } catch (e) { return null }
     }
+    readonly property var present: listNow()
+    // The list with the folder it is of, as one value: the image, the level
+    // and the list change one after the other, and tiles asked for in
+    // between (one's folder by another's list) would not be there.
+    readonly property var sheet: {
+      var list = listNow()
+      var folder = on && plane.tiles ? String(plane.tiles) : ""
+      var fits = list !== null && folder.endsWith("/" + panel.levelNumber + "/")
+      return { folder: fits ? folder : "", list: fits ? list : "" }
+    }
 
     TileGrid {
       id: planeGrid
-      tiles: layer.on && layer.present !== null ? layer.plane.tiles : ""
-      present: layer.present || ""
+      tiles: layer.sheet.folder
+      sheet: layer.sheet
       wrapCols: layer.panel ? layer.panel.wrap.cols : 0
       wrapRows: layer.panel ? layer.panel.wrap.rows : 0
       format: layer.panel ? layer.panel.format : "jpg"
@@ -1490,8 +1514,15 @@ Item {
     // so the view may be anywhere, even off the image's left or top.
     property int wrapCols: 0
     property int wrapRows: 0
-    // Which tiles exist, '1' or '0' row by row across the level; "" for all.
-    property string present: ""
+    // Which tiles exist: { folder, list }, the list '1' or '0' row by row
+    // across the level ("" for all) and the folder it is of. null where
+    // every tile exists (the image itself). Used only while it is this
+    // folder's and this level's: while an image or a zoom is being changed
+    // the folder, the level and the list arrive one after the other.
+    property var sheet: null
+    readonly property string present: sheet ? sheet.list : ""
+    readonly property bool listed: sheet === null
+      || (sheet.folder === tiles && (present === "" || present.length === level.cols * level.rows))
     signal tileSettled()
 
     readonly property int cols: Drift.slotCount(screenW + 2 * margin, tile, wrapCols > 0 ? wrapCols : level.cols)
@@ -1538,7 +1569,7 @@ Item {
         readonly property int row: Drift.slotTile(Math.floor(index / grid.cols), grid.firstRow, grid.rows)
         readonly property int tileCol: grid.wrapCols > 0 ? Drift.wrapIndex(col, grid.wrapCols) : col
         readonly property int tileRow: grid.wrapRows > 0 ? Drift.wrapIndex(row, grid.wrapRows) : row
-        readonly property bool inside: tileCol < grid.level.cols && tileRow < grid.level.rows
+        readonly property bool inside: grid.listed && tileCol < grid.level.cols && tileRow < grid.level.rows
           && (grid.present === "" || grid.present.charAt(tileRow * grid.level.cols + tileCol) === "1")
 
         x: (col - grid.firstCol) * grid.tile / grid.dpr
