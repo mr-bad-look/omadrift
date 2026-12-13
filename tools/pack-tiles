@@ -1,6 +1,6 @@
 #!/bin/bash
 # Make the two tile archives a release carries, and their checksums.
-#   tools/pack-tiles [name] [output folder] [tiles folder]
+#   tools/pack-tiles [--whole] [name] [output folder] [tiles folder]
 # From the tiles folder (default ~/.local/share/omadrift), writes into the
 # output folder (default ~/omadrift-release):
 #   omadrift-<name>-standard.tar   every pyramid the drift reads, without its
@@ -9,7 +9,12 @@
 # and puts their checksums in tiles/<name>.sha256, which `setup` checks a
 # download against. Commit that file, then upload the two archives to the
 # release `setup` names.
+# --whole, for an image small enough to fetch in one go, writes one archive
+# instead, with every level in it:
+#   omadrift-<name>.tar
 set -euo pipefail
+whole=0
+if [[ ${1:-} == --whole ]]; then whole=1; shift; fi
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 name=${1:-gum31}
@@ -20,7 +25,12 @@ share=${3:-$HOME/.local/share/omadrift}
 mkdir -p "$out" "$here/tiles"
 standard="$out/omadrift-$name-standard.tar"
 full="$out/omadrift-$name-full.tar"
-[[ ! -e $standard && ! -e $full ]] || { echo "$standard or $full is already there; move it away first." >&2; exit 1; }
+one="$out/omadrift-$name.tar"
+if (( whole )); then
+  [[ ! -e $one ]] || { echo "$one is already there; move it away first." >&2; exit 1; }
+else
+  [[ ! -e $standard && ! -e $full ]] || { echo "$standard or $full is already there; move it away first." >&2; exit 1; }
+fi
 
 # The tiles in use: the plain pyramid, and what its depth file names.
 mapfile -t items < <(python3 -I - "$share" "$name" <<'PY'
@@ -50,7 +60,7 @@ top=$(ls "$share/${name}_files" | sort -n | tail -1)
 [[ $top =~ ^[0-9]+$ ]] || { echo "No levels in $share/${name}_files" >&2; exit 1; }
 
 note=$(mktemp -d)
-trap 'rm -rf -- "$note"; rm -f -- "$standard.part" "$full.part"' EXIT
+trap 'rm -rf -- "$note"; rm -f -- "$standard.part" "$full.part" "$one.part"' EXIT
 printf '{"topLevel": %s}\n' "$((top - 1))" > "$note/$name.pack.json"
 finest=()
 for item in "${items[@]}"; do
@@ -60,6 +70,15 @@ done
 # The same bytes whoever packs and whenever: sorted, no owner, no dates, and
 # without the note libvips leaves in each pyramid saying when it was made.
 same=(--sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude=vips-properties.xml)
+if (( whole )); then
+  echo "Packing every level (0 to $top)..."
+  tar -cf "$one.part" "${same[@]}" -C "$share" "${items[@]}"
+  mv "$one.part" "$one"
+  (cd "$out" && sha256sum "omadrift-$name.tar") > "$here/tiles/$name.sha256"
+  ls -lh "$one" | awk '{ print $5, $9 }'
+  echo "Checksums: $here/tiles/$name.sha256"
+  exit 0
+fi
 echo "Packing the standard tiles (levels 0 to $((top - 1)))..."
 tar -cf "$standard.part" "${same[@]}" --exclude="*_files/$top" -C "$share" "${items[@]}" -C "$note" "$name.pack.json"
 echo "Packing the full-detail tiles (level $top)..."
