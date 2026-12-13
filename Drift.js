@@ -298,13 +298,17 @@ function phaseFor(name) {
   return h / 100003 * 2 * Math.PI
 }
 
-// What decides which tiles are in view: the image, the zoom (its level), and
-// whether the star layers are in use. Two settings with the same key show the
-// same tiles; a change of key reloads every one of them.
-function reloadKey(config) {
-  var c = config && typeof config === "object" ? config : {}
-  return [typeof c.source === "string" ? c.source : "", c.zoom > 0 ? Number(c.zoom) : 0.5,
-          c.depth === undefined || c.depth > 0 ? 1 : 0, c.quality === "light" ? 1 : 0].join("|")
+// What decides which tiles are in view on each screen: what it shows, the
+// image, the zoom (its level), and whether the star layers are in use. Two
+// settings with the same key show the same tiles; a change of key reloads
+// them. Without a list of screens, the key of the settings every screen shares.
+function reloadKey(config, connected) {
+  var names = Array.isArray(connected) && connected.length > 0 ? connected : [""]
+  return names.map(function(name) {
+    var c = screenPlan(config, name, names)
+    return [c.show, c.image, c.source, c.zoom > 0 ? Number(c.zoom) : 0.5,
+            c.depth === undefined || c.depth > 0 ? 1 : 0, c.quality === "light" ? 1 : 0].join("|")
+  }).join("\n")
 }
 
 // Which of the connected screens drift: the ones the settings name, or all of
@@ -332,25 +336,140 @@ function toggleScreen(wanted, connected, name) {
   return away.concat(next)
 }
 
-// The still pictures listed in photos/index.json, for the screens that don't
-// drift: only entries with a plain name and file name are kept, and their
-// text is cut to a sensible length.
+// The still pictures listed in photos/index.json: only entries with a plain
+// name and file name are kept, and their text is cut to a sensible length.
+// `group` says where a picture comes from, for the picker's headings; `thumb`
+// is a small copy for the picker, beside the picture.
 function photoList(index) {
   var list = index && Array.isArray(index.photos) ? index.photos : []
-  var plain = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
   var out = []
-  for (var i = 0; i < list.length && out.length < 24; i++) {
+  for (var i = 0; i < list.length && out.length < 96; i++) {
     var p = list[i]
-    if (!p || typeof p.name !== "string" || typeof p.file !== "string" || !plain.test(p.name) || !plain.test(p.file)) continue
+    if (!p || typeof p.name !== "string" || typeof p.file !== "string" || !PLAIN_NAME.test(p.name) || !PLAIN_NAME.test(p.file)) continue
     out.push({ name: p.name, file: p.file,
+               thumb: typeof p.thumb === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/.test(p.thumb) ? p.thumb : "",
+               group: typeof p.group === "string" && PLAIN_NAME.test(p.group) ? p.group : "",
                title: (typeof p.title === "string" && p.title ? p.title : p.name).slice(0, 60),
                credit: typeof p.credit === "string" ? p.credit.slice(0, 400) : "" })
   }
   return out
 }
 
+// ---------- What each screen shows ----------
+//
+// Every screen shows one of: "drift" (an image, drifting), "photo" (a still
+// picture), "glow" (a soft wash of the drift image's colours) or "wallpaper"
+// (the usual wallpaper, left alone). The settings say it for all screens at
+// once, and "monitors" holds what a screen has of its own:
+//   { "show": "drift", "image": "gum31", "zoom": 0.5,
+//     "monitors": { "DP-1": { "show": "photo", "photo": "earthrise" } } }
+// Earlier settings named the screens that drift ("screens") and what the rest
+// show ("elsewhere"); they are still read, and rewritten in the new form the
+// first time the menu changes something.
+var SHOWS = ["drift", "photo", "glow", "wallpaper"]
+// What a single screen may have its own value for.
+var SCREEN_KEYS = ["show", "image", "source", "photo", "speed", "zoom", "depth", "blacks", "quality"]
+var PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+var DEFAULT_IMAGE = "gum31"
+
+function record(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : {} }
+
+// Settings written in the per-screen form, not the earlier one.
+function perScreen(config) {
+  var c = record(config)
+  return SHOWS.indexOf(c.show) >= 0 || (!!c.monitors && typeof c.monitors === "object" && !Array.isArray(c.monitors))
+}
+
+// The image at one level of the settings: a name ("gum31", its tiles in
+// Omadrift's own folder) or a path to a .dzi ("source"), the name first.
+function imageOf(level) {
+  if (typeof level.image === "string" && PLAIN_NAME.test(level.image)) return { image: level.image, source: "" }
+  if (typeof level.source === "string" && level.source !== "") return { image: "", source: level.source }
+  return null
+}
+
+// The settings as one screen sees them: the shared ones, with the screen's
+// own laid over, "show" settled, and the image as a name or a path (one of
+// them, the other ""). Everything else is as written, for the reader to check.
+function screenPlan(config, name, connected) {
+  var c = record(config), own = record(record(c.monitors)[name]), plan = {}
+  for (var k in c) if (k !== "monitors") plan[k] = c[k]
+  for (var i = 0; i < SCREEN_KEYS.length; i++) if (own[SCREEN_KEYS[i]] !== undefined) plan[SCREEN_KEYS[i]] = own[SCREEN_KEYS[i]]
+  var picture = imageOf(own) || imageOf(c) || { image: DEFAULT_IMAGE, source: "" }
+  plan.image = picture.image
+  plan.source = picture.source
+  if (SHOWS.indexOf(own.show) >= 0) plan.show = own.show
+  else if (perScreen(c)) plan.show = SHOWS.indexOf(c.show) >= 0 ? c.show : "drift"
+  else {
+    var elsewhere = ["glow", "photo"].indexOf(c.elsewhere) >= 0 ? c.elsewhere : "wallpaper"
+    var all = Array.isArray(connected) ? connected : []
+    plan.show = all.indexOf(name) < 0 || driftScreens(c.screens, all).indexOf(name) >= 0 ? "drift" : elsewhere
+  }
+  return plan
+}
+
+// Earlier settings in the per-screen form, showing what they showed: every
+// connected screen keeps what it has now, and a screen that was named to
+// drift but is away drifts when it comes back.
+function migrated(config, connected) {
+  var c = record(config)
+  if (perScreen(c)) return c
+  var all = Array.isArray(connected) ? connected : [], next = {}, monitors = {}
+  for (var k in c) if (k !== "screens" && k !== "elsewhere") next[k] = c[k]
+  next.show = "drift"
+  for (var i = 0; i < all.length; i++) {
+    var show = screenPlan(c, all[i], all).show
+    if (show !== "drift") monitors[all[i]] = { show: show }
+  }
+  if (Object.keys(monitors).length > 0) next.monitors = monitors
+  return next
+}
+
+// The settings after a change. With no screen named the change is for every
+// screen: it is written for all, and whatever a screen had of its own for
+// those settings is dropped. With a screen named, only that screen takes it.
+// A value of undefined removes the setting. Choosing an image by name drops a
+// path given at the same level, and the other way round.
+function withSettings(config, connected, screen, patch) {
+  var next = migrated(config, connected), out = {}, monitors = {}
+  for (var k in next) if (k !== "monitors") out[k] = next[k]
+  var before = record(next.monitors)
+  for (var name in before) monitors[name] = Object.assign({}, record(before[name]))
+  var keys = Object.keys(patch)
+  if (patch.image !== undefined && patch.source === undefined) keys.push("source")
+  if (patch.source !== undefined && patch.image === undefined) keys.push("image")
+  function put(target, key) {
+    if (patch[key] === undefined) delete target[key]
+    else target[key] = patch[key]
+  }
+  for (var i = 0; i < keys.length; i++) {
+    var key = keys[i]
+    if (screen && SCREEN_KEYS.indexOf(key) >= 0) {
+      if (!monitors[screen]) monitors[screen] = {}
+      put(monitors[screen], key)
+    } else {
+      put(out, key)
+      if (SCREEN_KEYS.indexOf(key) >= 0) for (var m in monitors) delete monitors[m][key]
+    }
+  }
+  for (var n in monitors) if (Object.keys(monitors[n]).length === 0) delete monitors[n]
+  if (Object.keys(monitors).length > 0) out.monitors = monitors
+  return out
+}
+
+// Whether the connected screens differ in a setting (the menu then says
+// "mixed" where it would mark one choice).
+function mixed(config, connected, key) {
+  var all = Array.isArray(connected) ? connected : []
+  for (var i = 1; i < all.length; i++) {
+    if (JSON.stringify(screenPlan(config, all[i], all)[key]) !== JSON.stringify(screenPlan(config, all[0], all)[key])) return true
+  }
+  return false
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { driftScreens: driftScreens, toggleScreen: toggleScreen, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
+  module.exports = { screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
+                     driftScreens: driftScreens, toggleScreen: toggleScreen, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
                      frame: frame, frameTime: frameTime, redrawRate: redrawRate, frameSkip: frameSkip, pacingBin: pacingBin, STEP_PX: STEP_PX, MIN_FPS: MIN_FPS, ease: ease, rampToward: rampToward, EASE_SECONDS: EASE_SECONDS, dolly: dolly, DOLLY_PERIOD: DOLLY_PERIOD, DOLLY_AMOUNT: DOLLY_AMOUNT, LOOP_PX: LOOP_PX, fastest: fastest,
                      travelOrigin: travelOrigin, planeView: planeView, wrapTiles: wrapTiles, wrapIndex: wrapIndex, WRAP_LEVELS: WRAP_LEVELS,

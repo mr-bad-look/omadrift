@@ -356,4 +356,93 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.deepStrictEqual(D.photoList({ photos: "no" }), [])
 }
 
+// What each screen shows: shared settings, with a screen's own laid over.
+{
+  const two = ["eDP-1", "DP-1"]
+  // Nothing set: every screen drifts across the first image.
+  assert.deepStrictEqual(D.screenPlan({}, "eDP-1", two), { image: "gum31", source: "", show: "drift" })
+  assert.deepStrictEqual(D.screenPlan(null, "eDP-1", two), { image: "gum31", source: "", show: "drift" })
+  // Earlier settings: the named screens drift, the rest show "elsewhere".
+  const old = { screens: ["DP-1"], elsewhere: "photo", photo: "orion", source: "~/x.dzi", zoom: 0.25 }
+  assert.strictEqual(D.screenPlan(old, "DP-1", two).show, "drift")
+  assert.strictEqual(D.screenPlan(old, "eDP-1", two).show, "photo")
+  assert.strictEqual(D.screenPlan(old, "eDP-1", two).photo, "orion")
+  assert.strictEqual(D.screenPlan(old, "eDP-1", ["eDP-1"]).show, "drift", "away from the named screen, the one left drifts")
+  assert.strictEqual(D.screenPlan({ screens: ["DP-1"] }, "eDP-1", two).show, "wallpaper")
+  assert.strictEqual(D.screenPlan(old, "DP-1", two).source, "~/x.dzi")
+  assert.strictEqual(D.screenPlan(old, "DP-1", two).image, "")
+  // The per-screen form.
+  const now = { show: "drift", image: "gum31", zoom: 0.5, speed: 2,
+                monitors: { "DP-1": { image: "cosmic-cliffs", zoom: 1 }, "HDMI-1": { show: "photo", photo: "earthrise" } } }
+  assert.strictEqual(D.screenPlan(now, "eDP-1", two).image, "gum31")
+  assert.strictEqual(D.screenPlan(now, "eDP-1", two).zoom, 0.5)
+  assert.strictEqual(D.screenPlan(now, "DP-1", two).image, "cosmic-cliffs")
+  assert.strictEqual(D.screenPlan(now, "DP-1", two).zoom, 1)
+  assert.strictEqual(D.screenPlan(now, "DP-1", two).speed, 2, "what a screen doesn't set, it shares")
+  assert.strictEqual(D.screenPlan(now, "HDMI-1", two).show, "photo")
+  assert.strictEqual(D.screenPlan(now, "HDMI-1", two).photo, "earthrise")
+  assert.strictEqual(D.screenPlan(now, "DP-1", two).monitors, undefined)
+  assert.strictEqual(D.screenPlan({ show: "nonsense", monitors: {} }, "DP-1", two).show, "drift")
+  assert.strictEqual(D.screenPlan({ show: "glow", monitors: { "DP-1": { show: "sideways" } } }, "DP-1", two).show, "glow")
+  // A name beats a path at the same level; a screen's own image beats the shared one.
+  assert.deepStrictEqual([D.screenPlan({ image: "a", source: "~/b.dzi" }, "x", ["x"]).image, D.screenPlan({ image: "a", source: "~/b.dzi" }, "x", ["x"]).source], ["a", ""])
+  assert.strictEqual(D.screenPlan({ image: "../a", source: "~/b.dzi" }, "x", ["x"]).source, "~/b.dzi", "a name that isn't plain is not used")
+  assert.strictEqual(D.screenPlan({ image: "a", monitors: { x: { source: "~/c.dzi" } } }, "x", ["x"]).source, "~/c.dzi")
+  assert.strictEqual(D.screenPlan({ image: "a", monitors: { x: { source: "~/c.dzi" } } }, "x", ["x"]).image, "")
+  assert.strictEqual(D.screenPlan({ monitors: "no" }, "x", ["x"]).show, "drift")
+  assert.strictEqual(D.screenPlan({ monitors: { x: "no" } }, "x", ["x"]).show, "drift")
+
+  // Earlier settings rewritten: each screen keeps what it shows.
+  assert.deepStrictEqual(D.migrated(old, two),
+    { photo: "orion", source: "~/x.dzi", zoom: 0.25, show: "drift", monitors: { "eDP-1": { show: "photo" } } })
+  assert.deepStrictEqual(D.migrated({ speed: 4 }, two), { speed: 4, show: "drift" })
+  assert.deepStrictEqual(D.migrated(now, two), now, "already in the new form")
+  for (const name of two) assert.strictEqual(D.screenPlan(D.migrated(old, two), name, two).show, D.screenPlan(old, name, two).show)
+
+  // A change for every screen, and for one.
+  assert.deepStrictEqual(D.withSettings({}, two, "", { speed: 4 }), { show: "drift", speed: 4 })
+  assert.deepStrictEqual(D.withSettings(now, two, "", { zoom: 0.25 }).monitors,
+    { "DP-1": { image: "cosmic-cliffs" }, "HDMI-1": { show: "photo", photo: "earthrise" } }, "for all: a screen's own value goes")
+  assert.strictEqual(D.withSettings(now, two, "", { zoom: 0.25 }).zoom, 0.25)
+  assert.deepStrictEqual(D.withSettings(now, two, "eDP-1", { zoom: 0.25 }).monitors["eDP-1"], { zoom: 0.25 })
+  assert.strictEqual(D.withSettings(now, two, "eDP-1", { zoom: 0.25 }).zoom, 0.5, "for one: the shared value stays")
+  assert.deepStrictEqual(now.monitors["DP-1"], { image: "cosmic-cliffs", zoom: 1 }, "the settings given are not changed")
+  // Settings that are not a screen's go to the shared ones even with a screen named.
+  assert.strictEqual(D.withSettings(now, two, "DP-1", { behindWindows: true }).behindWindows, true)
+  assert.strictEqual(D.withSettings(now, two, "DP-1", { behindWindows: true }).monitors["DP-1"].behindWindows, undefined)
+  // Showing a still on every screen, then a drift on one.
+  const stills = D.withSettings(now, two, "", { show: "photo", photo: "orion" })
+  assert.deepStrictEqual(stills.monitors, { "DP-1": { image: "cosmic-cliffs", zoom: 1 } })
+  assert.strictEqual(D.screenPlan(stills, "HDMI-1", two).photo, "orion")
+  const one = D.withSettings(stills, two, "DP-1", { show: "drift", image: "gum31", zoom: 0.5 })
+  assert.deepStrictEqual(one.monitors["DP-1"], { image: "gum31", zoom: 0.5, show: "drift" })
+  // undefined removes; an emptied screen leaves the list, an emptied list goes.
+  assert.strictEqual(D.withSettings({ show: "drift", monitors: { x: { zoom: 1 } } }, ["x"], "x", { zoom: undefined }).monitors, undefined)
+  // A name replaces a path at the same level, and a path a name.
+  assert.deepStrictEqual(D.withSettings({ source: "~/x.dzi" }, ["x"], "", { image: "gum31" }), { show: "drift", image: "gum31" })
+  assert.deepStrictEqual(D.withSettings({ show: "drift", image: "gum31" }, ["x"], "", { source: "~/x.dzi" }), { show: "drift", source: "~/x.dzi" })
+  // A change to earlier settings rewrites them first.
+  assert.deepStrictEqual(D.withSettings(old, two, "eDP-1", { photo: "lmc" }).monitors, { "eDP-1": { show: "photo", photo: "lmc" } })
+  assert.strictEqual(D.withSettings(old, two, "", { speed: 8 }).screens, undefined)
+
+  assert.strictEqual(D.mixed(now, two, "image"), true)
+  assert.strictEqual(D.mixed(now, two, "speed"), false)
+  assert.strictEqual(D.mixed(now, ["eDP-1"], "image"), false)
+  assert.strictEqual(D.mixed(old, two, "show"), true)
+
+  // A screen's own image or zoom reloads its tiles; the key covers every screen.
+  assert.notStrictEqual(D.reloadKey(now, two), D.reloadKey(D.withSettings(now, two, "DP-1", { zoom: 0.5 }), two))
+  assert.strictEqual(D.reloadKey(now, two), D.reloadKey(D.withSettings(now, two, "DP-1", { speed: 8 }), two))
+  assert.notStrictEqual(D.reloadKey(now, two), D.reloadKey(D.withSettings(now, two, "eDP-1", { show: "photo" }), two))
+}
+
+// The picker's fields in the stills' index.
+{
+  const list = D.photoList({ photos: [
+    { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A" },
+    { name: "b", file: "b.jpg", thumb: "../b.jpg", group: "x y" } ] })
+  assert.deepStrictEqual(list[0], { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A", credit: "" })
+  assert.deepStrictEqual([list[1].thumb, list[1].group], ["", ""], "a thumb that leaves the folder, a group that isn't plain")
+}
+
 console.log("drift: ok")
