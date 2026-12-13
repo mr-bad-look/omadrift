@@ -24,7 +24,8 @@ layout(location = 3) out vec2 shiftNear;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    vec2 screen;          // the window, in physical pixels
+    vec2 screen;          // the window, in pixels of the level drawn: its physical pixels,
+                          // or more of them where the level is drawn smaller than it is
     vec2 baseSize;        // the base texture's size, in texels
     // What changes on every redraw, as three matrices so the shell sets three
     // values a frame and not twenty (names below). perFrame's columns: where
@@ -47,6 +48,10 @@ layout(std140, binding = 0) uniform buf {
     vec2 levelSize;       // the whole image at this level, in pixels
     vec2 wrapSize;        // the planes wrap around after this many level pixels
     vec2 meshCells;       // the mesh's cells across and down
+    // The point the dolly and the nebula's relief work about, in pixels from
+    // the window's corner: its middle, or, for a screen sharing the picture
+    // with others, the middle of them all (which may lie off this screen).
+    vec2 centre;
 };
 
 #define baseOrigin perFrame[0].xy
@@ -85,7 +90,6 @@ const float BLOCK = 16.0;
 // of the screen cover at most four blocks of a plane each way.
 float lit(vec4 geom, vec4 info, vec2 first, vec2 last, float bit) {
     if (info.w < 0.5) return 0.0;
-    vec2 centre = 0.5 * screen;
     vec2 a = floor(floor(first - info.z * dolly * (first - centre) + geom.xy - 0.5) / BLOCK);
     vec2 b = floor(floor(last - info.z * dolly * (last - centre) + geom.xy - 0.5) / BLOCK);
     vec2 lo = min(a, b), hi = max(a, b);
@@ -112,7 +116,7 @@ void main() {
     // one more step from this at every pixel).
     shiftNear = vec2(0.0);
     if (reliefAmount > 0.0) {
-        vec2 move = camera - (1.0 + dolly) * (at - 0.5 * screen);
+        vec2 move = camera - (1.0 + dolly) * (at - centre);
         for (int i = 0; i < 3; i++) {
             float r = (textureLod(reliefMap, (at + shiftNear + levelView) / levelSize, 0.0).r - 0.5) * 2.0 * reliefAmount;
             shiftNear = r * move;

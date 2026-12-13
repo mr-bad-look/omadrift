@@ -40,7 +40,8 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    vec2 screen;          // the window, in physical pixels
+    vec2 screen;          // the window, in pixels of the level drawn: its physical pixels,
+                          // or more of them where the level is drawn smaller than it is
     vec2 baseSize;        // the base texture's size, in texels
     // What changes on every redraw, as three matrices so the shell sets three
     // values a frame and not twenty (names below). perFrame's columns: where
@@ -63,6 +64,10 @@ layout(std140, binding = 0) uniform buf {
     vec2 levelSize;       // the whole image at this level, in pixels
     vec2 wrapSize;        // the planes wrap around after this many level pixels
     vec2 meshCells;       // the mesh's cells across and down
+    // The point the dolly and the nebula's relief work about, in pixels from
+    // the window's corner: its middle, or, for a screen sharing the picture
+    // with others, the middle of them all (which may lie off this screen).
+    vec2 centre;
 };
 
 #define baseOrigin perFrame[0].xy
@@ -182,7 +187,7 @@ vec3 planeLight(sampler2D tex, vec4 geom, vec4 info, vec2 p, vec3 sky, vec3 skyL
 
 void main() {
     vec2 px = qt_TexCoord0 * screen;
-    vec2 fromCentre = px - 0.5 * screen;
+    vec2 fromCentre = px - centre;
 
     // The nebula's relief: a part at relief r sits r nearer than the nebula,
     // so it is seen magnified by r about the screen's centre (and passes by

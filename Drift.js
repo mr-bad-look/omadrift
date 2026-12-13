@@ -799,7 +799,7 @@ var SPAN_UPSCALE = 1.03
 //                   centreX, centreY, the box's centre from the screen's
 //                   corner, and reach, the farthest the screen gets from it
 //                   (its level's pixels); zoom, screen pixels to one pixel
-//                   of the whole image.
+//                   of the whole image; span, what frame() takes as p.span.
 function spanDrift(image, zoom, wall, screens) {
   var info = image ? image.info : null
   if (!info || !wall || !wall.bounds || !Array.isArray(wall.members)) return null
@@ -842,7 +842,9 @@ function spanDrift(image, zoom, wall, screens) {
     var far = Math.max(Math.abs(cx), Math.abs(w - cx)), down = Math.max(Math.abs(cy), Math.abs(h - cy))
     out.screens[name2] = { level: own, unit: unit, scale: scale, offX: offX, offY: offY, width: w, height: h,
                            centreX: cx, centreY: cy, reach: Math.sqrt(far * far + down * down),
-                           zoom: scale * Math.pow(2, own - top) }
+                           zoom: scale * Math.pow(2, own - top),
+                           // What frame() asks for as p.span, the group's part repeated.
+                           span: { area: out.area, boxW: boxW, boxH: boxH, offX: offX, offY: offY, unit: unit } }
   }
   return out
 }

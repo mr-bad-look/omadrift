@@ -185,6 +185,75 @@ Item {
   // Where every screen would sit with nothing arranged by hand.
   function wallDefaults() { return Drift.wallDefaults(root.wallScreens) }
 
+  // A drifting image across the same screens (Drift.spanDrift): one camera,
+  // and each screen shows its part of the view. Zoom, speed, depth and
+  // quality are then the shared settings; the sharpest screen draws its level
+  // pixel for pixel and the others draw theirs a little smaller to match.
+  readonly property var sharedPlan: Drift.screenPlan(root.config, "", root.screenNames)
+  readonly property var spanScreens: Quickshell.screens.map(function(screen) {
+    return { name: screen.name, dpr: screen.devicePixelRatio > 0 ? screen.devicePixelRatio : 1, width: screen.width, height: screen.height }
+  })
+  function sceneNamed(name) {
+    for (var scene of scenes.instances) if (scene.name === name) return scene
+    return null
+  }
+  function spanPlanFor(config, wall) {
+    if (wall.members.length < 2 || Drift.screenPlan(config, "", root.screenNames).show !== "drift") return null
+    // Every member shows the shared image, so any of them knows it.
+    var first = root.sceneNamed(wall.members[0])
+    if (!first || !first.info) return null
+    return Drift.spanDrift({ info: first.info, content: first.content, maxZoom: first.maxZoom },
+                           Drift.screenPlan(config, "", root.screenNames).zoom, wall, root.spanScreens)
+  }
+  readonly property var spanPlan: spanPlanFor(root.config, root.wallNow)
+  // What decides the tiles the spanned screens have in view: who they are and
+  // the level each draws. A change of it reloads them (see take()).
+  function spanKey(config, draft) {
+    var wall = Drift.wall(draft ? Drift.withWall(config, "", draft) : config, root.wallScreens)
+    var plan = root.spanPlanFor(config, wall)
+    return plan ? wall.members.map(function(name) { return name + ":" + (plan.screens[name] ? plan.screens[name].level : "") }).join(",") : ""
+  }
+  // The spanned screens' one clock (Drift.clockAdvance), under its own name
+  // among the saved ones. Any of them brings it up to the moment as it
+  // redraws; it moves while any of them has its desktop in view.
+  readonly property string spanName: "*span"
+  readonly property real spanPhase: Drift.phaseFor(spanName)
+  readonly property real spanSpeed: typeof sharedPlan.speed === "number" && sharedPlan.speed >= 0 ? Math.min(sharedPlan.speed, 600) : 2
+  readonly property bool spanMoving: {
+    if (root.held || root.spanPlan === null) return false
+    for (var scene of scenes.instances) if (scene.driftWouldMove) return true
+    return false
+  }
+  // Kept out of the bindings' sight: it changes on every redraw.
+  readonly property var spanState: ({ clock: null })
+  // Still easing to a stop: the screens keep redrawing meanwhile.
+  property bool spanEasing: false
+  function spanAdvance(now) {
+    var clock = root.spanState.clock
+    if (!clock) {
+      var saved = root.clockFor(root.spanName)
+      clock = { t: saved.t, s: saved.s, ramp: 0, at: now, moving: root.spanMoving }
+    }
+    clock = Drift.clockAdvance(clock, now, root.spanSpeed)
+    root.spanState.clock = clock
+    if ((clock.ramp > 0) !== root.spanEasing) root.spanEasing = clock.ramp > 0
+    return clock
+  }
+  function saveSpanClock() {
+    var clock = root.spanState.clock
+    if (clock && root.clocksLoaded) root.saveClock(root.spanName, clock.t, clock.s)
+  }
+  onSpanMovingChanged: {
+    // Up to now it went the old way; from now, the new.
+    var clock = root.spanAdvance(Date.now())
+    clock.moving = root.spanMoving
+    if (!root.spanMoving) spanRest.restart()
+  }
+  // Told to stop, it has come to rest by now, whether or not a screen was
+  // there to draw it: note where.
+  Timer { id: spanRest; interval: 2200; onTriggered: { root.spanAdvance(Date.now()); root.saveSpanClock() } }
+  Timer { interval: 60000; running: root.spanMoving; repeat: true; onTriggered: root.saveSpanClock() }
+
   // Held still: for now (drift pause, until the shell restarts) or for good
   // ("paused": true in the settings).
   property bool paused: false
@@ -267,6 +336,9 @@ Item {
   // once the copies are taken, and each copy fades away when the new tiles
   // are in.
   property var pendingConfig: null
+  // An arrangement tried in the picker (tryWall) waits the same way.
+  property var pendingDraft: null
+  property bool draftWaits: false
   property int awaitingCopies: 0
   signal holdRequested()
   signal configApplied()
@@ -274,8 +346,10 @@ Item {
     // A second change while the copies are being taken waits with the first;
     // applied now, the copies would be of the tiles half gone.
     if (root.awaitingCopies > 0) { root.pendingConfig = parsed; return }
+    var draft = root.draftWaits ? root.pendingDraft : root.wallDraft
     var reload = root.switchedOn && parsed.enabled !== false
-      && Drift.reloadKey(parsed, root.screenNames) !== Drift.reloadKey(root.config, root.screenNames)
+      && (Drift.reloadKey(parsed, root.screenNames) !== Drift.reloadKey(root.config, root.screenNames)
+          || root.spanKey(parsed, draft) !== root.spanKey(root.config, root.wallDraft))
     root.pendingConfig = parsed
     if (reload) {
       root.awaitingCopies = 0
@@ -290,10 +364,32 @@ Item {
   function applyPending() {
     applyTimer.stop()
     root.awaitingCopies = 0
-    if (root.pendingConfig === null) return
-    root.config = root.pendingConfig
-    root.pendingConfig = null
+    if (root.pendingConfig === null && !root.draftWaits) return
+    if (root.draftWaits) {
+      root.wallDraft = root.pendingDraft
+      root.pendingDraft = null
+      root.draftWaits = false
+    }
+    if (root.pendingConfig !== null) {
+      root.config = root.pendingConfig
+      root.pendingConfig = null
+    }
     root.configApplied()
+  }
+  // The picker tries an arrangement (every screen's { x, y, scale }, or null
+  // to stop trying): the screens follow at once. Where that changes the level
+  // a spanned screen draws, its tiles reload, so it goes as a change of
+  // settings does: copies first, then the change.
+  function tryWall(draft) {
+    if (root.awaitingCopies > 0) { root.pendingDraft = draft; root.draftWaits = true; return }
+    var reload = root.switchedOn && root.spanKey(root.config, draft) !== root.spanKey(root.config, root.wallDraft)
+    if (!reload) { root.wallDraft = draft; return }
+    root.pendingDraft = draft
+    root.draftWaits = true
+    root.awaitingCopies = 0
+    root.holdRequested()
+    if (root.awaitingCopies > 0) { applyTimer.restart(); return }
+    root.applyPending()
   }
   // A panel that isn't being drawn (hidden behind a fullscreen window, say)
   // never reports its copy; don't wait for it.
@@ -350,6 +446,14 @@ Item {
       // One picture across several screens: who shares it and the box it fills.
       out.span = { on: root.config.span === true, members: root.wallNow.members, bounds: root.wallNow.bounds, trying: root.wallDraft !== null,
                    decode: [root.spanDecode.width, root.spanDecode.height] }
+      // A drifting image across them: the sharpest screen and its zoom, the
+      // box in its level's pixels, and the one clock.
+      var plan = root.spanPlan, clock = root.spanState.clock
+      out.span.drift = plan ? { lead: plan.lead, zoom: plan.zoom, minZoom: plan.minZoom, maxZoom: plan.maxZoom, level: plan.level,
+                                box: [plan.boxW, plan.boxH], area: plan.area, moving: root.spanMoving, speed: root.spanSpeed,
+                                seconds: clock ? Math.round(clock.t * 1000) / 1000 : null,
+                                distance: clock ? Math.round(clock.s * 1000) / 1000 : null,
+                                pace: clock ? Math.round(Drift.ease(clock.ramp) * 1000) / 1000 : 0 } : null
       out.monitors = monitors
       out.screens = screens
       return JSON.stringify(out)
@@ -402,10 +506,14 @@ Item {
       // below 1/16: smaller, the star layers stop repeating at one distance. And
       // never finer than the tiles that are here (maxZoom), nor so wide that the
       // image no longer fills this screen (minZoom).
-      readonly property real zoom: Math.min(maxZoom, Math.max(minZoom, plan.zoom > 0 ? Number(plan.zoom) : 0.5))
+      // Sharing a drifting image with other screens (spansDrift), the zoom is
+      // the sharpest screen's and this screen draws the level its share of the
+      // wall needs (spanned.level), at its own scale.
+      readonly property real zoom: spanned ? spanned.lead
+        : Math.min(maxZoom, Math.max(minZoom, motion.zoom > 0 ? Number(motion.zoom) : 0.5))
       // The fastest the view ever moves, in screen pixels per second.
       // 0 holds the view still; depth, if on, keeps moving.
-      readonly property real speed: typeof plan.speed === "number" && plan.speed >= 0 ? Math.min(plan.speed, 600) : 2
+      readonly property real speed: typeof motion.speed === "number" && motion.speed >= 0 ? Math.min(motion.speed, 600) : 2
       // How much to spend drawing it. Every preset redraws in step with the
       // display, on a steady beat:
       //   full       every frame the display shows
@@ -417,13 +525,13 @@ Item {
       //              star planes to hold in memory, and the least to draw
       // (Drawing at a lower resolution and scaling up was tried and saves
       // nothing: the pass is already about as cheap as the scaling.)
-      readonly property string quality: ["full", "balanced", "efficient", "light"].indexOf(plan.quality) >= 0 ? plan.quality : "balanced"
+      readonly property string quality: ["full", "balanced", "efficient", "light"].indexOf(motion.quality) >= 0 ? motion.quality : "balanced"
       // How much to exaggerate real perspective: 1 moves every layer as it would
       // for a camera travelling sideways at the pan's speed, 2 twice that; 0 is
       // flat. Unset, it is 1 wherever the layers are there to use. Earlier
       // versions kept pixels here (16 to 64), read as 1.5.
-      readonly property real depth: plan.depth === undefined ? 1
-        : !(plan.depth > 0) ? 0 : plan.depth > 4 ? 1.5 : Number(plan.depth)
+      readonly property real depth: motion.depth === undefined ? 1
+        : !(motion.depth > 0) ? 0 : motion.depth > 4 ? 1.5 : Number(motion.depth)
       // Deepens the blacks: 0 leaves the image as it is; 1 squares its brightness curve.
       readonly property real blacks: plan.blacks > 0 ? Math.min(Number(plan.blacks), 2) : 0
       WatchedFile { id: dziFile; path: /\.dzi$/.test(scene.source) ? scene.source : "" }
@@ -437,7 +545,7 @@ Item {
         running: root.switchedOn && scene.show !== "wallpaper" && scene.info === null
         onTriggered: { sidecarFile.reread(); depthFile.reread(); packFile.reread(); dziFile.reread() }
       }
-      readonly property int level: info ? Drift.levelFor(info, zoom) : -1
+      readonly property int level: !info ? -1 : spanned ? spanned.level : Drift.levelFor(info, zoom)
       readonly property var levelSize: info ? Drift.levelSize(info, level) : null
       readonly property int tileSize: info ? info.tileSize : 512
       // Where the view may go: the rectangle make-tiles found free of the
@@ -510,6 +618,7 @@ Item {
       // image would sit in the middle of it with black around.
       readonly property real minZoom: {
         if (!info) return 1 / 16
+        if (spanned) return spanned.minZoom
         var c = content && content.width > 0 && content.height > 0 ? content : info
         var fit = Math.min(c.width / Math.max(1, screenW), c.height / Math.max(1, screenH))
         return fit >= 1 ? Math.max(1 / 16, Math.pow(2, -Math.floor(Math.log2(fit)))) : 1
@@ -536,8 +645,19 @@ Item {
       // is one of them, and the box the picture fills (all of them together)
       // as it falls in this screen's window, in logical pixels.
       readonly property bool inSpan: root.wallNow.members.indexOf(name) >= 0
-      // Stills for now: a drifting image keeps to each screen.
       readonly property bool spansStill: inSpan && show === "photo"
+      // A drifting image across them: this screen's part of the plan
+      // (Drift.spanDrift), and the settings that are then the shared ones:
+      // zoom, speed, depth and quality. Blacks stay each screen's own.
+      readonly property bool spansDrift: inSpan && show === "drift"
+      readonly property var spanned: {
+        var plan = spansDrift ? root.spanPlan : null, mine = plan ? plan.screens[name] : null
+        return mine ? Object.assign({ lead: plan.zoom, minZoom: plan.minZoom }, mine) : null
+      }
+      readonly property var motion: spansDrift ? root.sharedPlan : plan
+      // Set by this screen's drift window: it has its desktop in view and
+      // something to move, so the spanned screens' clock runs.
+      property bool driftWouldMove: false
       function boxIn(wall) {
         var mine = wall.rects[scene.name]
         if (!scene.inSpan || !wall.bounds || !mine) return Qt.rect(0, 0, 0, 0)
@@ -597,7 +717,7 @@ Item {
         var panel = driftPanels.instances.length > 0 ? driftPanels.instances[0] : null
         if (!panel || !levelSize) return null
         return { x: panel.now.view.x / levelSize.width, y: panel.now.view.y / levelSize.height,
-                 width: panel.screenW / levelSize.width, height: panel.screenH / levelSize.height }
+                 width: panel.viewW / levelSize.width, height: panel.viewH / levelSize.height }
       }
 
       // What this screen is doing, for `omarchy-shell omadrift status`.
@@ -607,6 +727,11 @@ Item {
           name: name, size: [modelData.width, modelData.height], pixels: [screenW, screenH],
           at: [modelData.x, modelData.y],
           span: inSpan, wall: root.wallNow.rects[name] || null, physical: root.physicalOf(modelData),
+          // Sharing a drifting image: the level it draws and at what scale
+          // (screen pixels to one of the level's), and its corner in the box.
+          spanned: spanned ? { level: spanned.level, scale: spanned.scale, unit: spanned.unit, offset: [spanned.offX, spanned.offY],
+                               draws: [spanned.width, spanned.height], centre: [spanned.centreX, spanned.centreY],
+                               zoom: spanned.zoom } : null,
           show: show, image: plan.image, source: source, valid: info !== null,
           title: title, credit: credit, photo: photo ? photo.name : "",
           zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, speed: speed, quality: quality,
@@ -623,8 +748,9 @@ Item {
       // The drift's window, while this screen drifts and its image is here.
       Variants {
         id: driftPanels
+        // (A screen sharing the image with others waits for the plan they share.)
         model: (scene.wantsDrift || scene.driftStays) && scene.info && root.clocksLoaded && root.ruleSet && root.present
-          ? [scene.modelData] : []
+          && (!scene.spansDrift || scene.spanned !== null) ? [scene.modelData] : []
 
         PanelWindow {
           id: panel
@@ -654,7 +780,17 @@ Item {
           readonly property real dpr: modelData.devicePixelRatio > 0 ? modelData.devicePixelRatio : 1
           readonly property int screenW: Math.ceil(modelData.width * dpr)
           readonly property int screenH: Math.ceil(modelData.height * dpr)
-          readonly property real phase: Drift.phaseFor(modelData.name)
+          // Sharing a drifting image with other screens (Drift.spanDrift): the
+          // view, the clock and the centre are then the group's, and the level
+          // may be drawn smaller than it is. The screen in the pixels of the
+          // level drawn is then larger than its own pixels: everything below
+          // that counts in level pixels (the grids, the pass) uses viewW/viewH.
+          readonly property var spanned: scene.spanned
+          readonly property real viewW: spanned ? spanned.width : screenW
+          readonly property real viewH: spanned ? spanned.height : screenH
+          readonly property int gridW: Math.ceil(viewW)
+          readonly property int gridH: Math.ceil(viewH)
+          readonly property real phase: spanned ? root.spanPhase : Drift.phaseFor(modelData.name)
           readonly property var level: scene.levelSize || ({ width: 1, height: 1, cols: 1, rows: 1 })
           readonly property int tile: scene.tileSize
           // For the plane layers, which can't see root.
@@ -683,21 +819,61 @@ Item {
           property real driftTime: root.clockFor(modelData.name).t
           property real panDistance: root.clockFor(modelData.name).s
           property real lastTick: Date.now()
+          // How far anything gets from the point the dolly and the relief work
+          // about: half the screen's diagonal, or for a spanned screen the
+          // way to the middle of them all. In the pixels of the level drawn.
+          readonly property real reach: spanned ? spanned.reach : Math.sqrt(screenW * screenW + screenH * screenH) / 2
+          // A spanned screen's speed is the sharpest screen's: `unit` brings
+          // its pixels to this screen's level, `drawn` those to the screen.
+          readonly property real unit: spanned ? spanned.unit : 1
+          readonly property real drawn: spanned ? spanned.scale : 1
           // The fastest anything moves on this screen, in pixels a second: the
           // pan, or with depth the nearest plane with the loop and dolly. 0 when
           // nothing does, and there is nothing to redraw.
-          readonly property real fastest: scene.layered
-            ? Drift.fastest(scene.speed, scene.maxFactor, Math.sqrt(screenW * screenW + screenH * screenH) / 2) : scene.speed
-          readonly property bool moving: !root.held && shown && (root.behindWindows || !covered) && fastest > 0
+          readonly property real fastest: (scene.layered
+            ? Drift.fastest(scene.speed, scene.maxFactor, reach / unit) : scene.speed) * unit * drawn
+          // On its own it would be moving now.
+          readonly property bool wouldMove: !root.held && shown && (root.behindWindows || !covered) && fastest > 0
+          // Spanned, it moves when the group does: while any of them would.
+          readonly property bool moving: spanned ? wouldMove && root.spanMoving : wouldMove
+          Binding { target: scene; property: "driftWouldMove"; value: panel.spanned !== null && panel.wouldMove }
           // The view eases to a stop and away again (Drift.ease), so frames keep
           // coming for a moment after it is told to stop.
           property real ramp: 0
-          readonly property bool animating: shown && (moving || ramp > 0)
-          onMovingChanged: if (moving && ramp === 0) { lastTick = Date.now(); frame = 0 }
+          readonly property bool animating: !shown ? false
+            : spanned ? (root.behindWindows || !covered) && (root.spanMoving || root.spanEasing) : moving || ramp > 0
+          onMovingChanged: if (!spanned && moving && ramp === 0) { lastTick = Date.now(); frame = 0 }
           onAnimatingChanged: {
+            if (spanned) { if (animating) joinGroup(); return }
             if (animating) return
             ramp = 0
             root.saveClock(modelData.name, driftTime, panDistance)
+          }
+          // Spanned: this screen's reading of the time (Drift.clockFollow), and
+          // where the group's clock puts the view at it.
+          property real localMs: 0
+          property bool grouped: false
+          function joinGroup() {
+            var now = Date.now()
+            lastTick = now
+            frame = 0
+            localMs = now
+            var at = Drift.clockRead(root.spanAdvance(now), now, root.spanSpeed)
+            driftTime = at.t
+            panDistance = at.s
+            place()
+          }
+          onSpannedChanged: {
+            var now = spanned !== null
+            if (now === grouped) { if (now) joinGroup(); return }
+            grouped = now
+            if (now) { ramp = 0; joinGroup(); return }
+            // On its own again: its own clock, from where it left it.
+            var own = root.clockFor(modelData.name)
+            driftTime = own.t
+            panDistance = own.s
+            lastTick = Date.now()
+            place()
           }
           // Redraw on every frame the display shows, or on every second, third...
           // as the preset and the motion ask (Drift.redrawRate). The skipped
@@ -716,10 +892,19 @@ Item {
             var ms = now - lastTick
             pacing[Drift.pacingBin(ms, 1000 * frameSkip / refresh)]++
             var dt = Drift.frameTime(ms, refresh)
-            ramp = Drift.rampToward(ramp, moving, dt)
-            var gain = Drift.ease(ramp)
-            driftTime += dt * gain
-            panDistance += scene.speed * dt * gain
+            if (spanned) {
+              // The group's clock, read at this screen's own even count of frames.
+              var clock = root.spanAdvance(now)
+              localMs = Drift.clockFollow(localMs, dt * 1000, now)
+              var at = Drift.clockRead(clock, localMs, root.spanSpeed)
+              driftTime = at.t
+              panDistance = at.s
+            } else {
+              ramp = Drift.rampToward(ramp, moving, dt)
+              var gain = Drift.ease(ramp)
+              driftTime += dt * gain
+              panDistance += scene.speed * dt * gain
+            }
             lastTick = now
             place()
           }
@@ -732,24 +917,33 @@ Item {
           }
           Timer {
             interval: 60000
-            running: panel.moving
+            running: panel.moving && !panel.spanned
             repeat: true
             onTriggered: root.saveClock(panel.modelData.name, panel.driftTime, panel.panDistance)
           }
-          // Read the saved clock once; from here on only tick() moves it.
-          Component.onCompleted: { driftTime = driftTime; panDistance = panDistance; built = true; place() }
+          // Read the saved clock once; from here on only tick() moves it. A
+          // spanned screen takes the group's (its own stays as it was saved).
+          Component.onCompleted: {
+            driftTime = driftTime; panDistance = panDistance; built = true
+            grouped = spanned !== null
+            if (grouped) joinGroup()
+            else place()
+          }
           Component.onDestruction: {
             scene.driftShown = false
             if (shown) root.shownPanels -= 1
-            if (root.clocksLoaded) root.saveClock(modelData.name, driftTime, panDistance)
+            if (grouped) root.saveSpanClock()
+            else if (root.clocksLoaded) root.saveClock(modelData.name, driftTime, panDistance)
           }
 
           readonly property var area: scene.area || ({ x: 0, y: 0, width: 1, height: 1 })
           // Where the view is when every plane sits where it was photographed: the
           // middle of its range. Planes slide from there as the view travels.
           readonly property var travelOrigin: Drift.travelOrigin(area, screenW, screenH)
-          // Room around the screen for what the relief and dolly bring into view.
-          readonly property int margin: scene.layered ? 64 : 0
+          // Room around the screen for what the relief and dolly bring into
+          // view; more where the point they work about is far off (a span).
+          readonly property int margin: !scene.layered ? 0
+            : spanned ? Drift.spanMargin(spanned.reach, scene.maxFactor, scene.reliefAmount) : Drift.MARGIN
 
           // Everything that moves from one redraw to the next (the view, the
           // camera's small loop and slow dolly, where each layer's texture sits)
@@ -759,10 +953,11 @@ Item {
           // read their first tile from `firstTiles`, which is replaced only when
           // the view crosses into another tile.
           readonly property var frameInputs: ({
-            area: area, screenW: screenW, screenH: screenH, phase: phase, tile: tile, margin: margin,
+            area: area, screenW: viewW, screenH: viewH, phase: phase, tile: tile, margin: margin,
             layered: scene.layered, origin: travelOrigin,
             factors: scene.planes.map(function(p) { return p ? p.factor : null }),
-            wrapW: scene.wrap.cols * tile, wrapH: scene.wrap.rows * tile
+            wrapW: scene.wrap.cols * tile, wrapH: scene.wrap.rows * tile,
+            span: spanned ? spanned.span : null
           })
           onFrameInputsChanged: place()
           property var now: Drift.frame(panDistance, driftTime, frameInputs)
@@ -793,6 +988,8 @@ Item {
             return {
               screen: modelData.name,
               size: [screenW, screenH],
+              // The screen in the pixels of the level drawn, and the room kept around it.
+              draws: [viewW, viewH], margin: margin,
               view: [Math.round(now.view.x * 1000) / 1000, Math.round(now.view.y * 1000) / 1000],
               camera: [Math.round(now.camera.x * 1000) / 1000, Math.round(now.camera.y * 1000) / 1000],
               dolly: Math.round(now.dolly * 1e6) / 1e6,
@@ -802,7 +999,7 @@ Item {
               covered: covered,
               moving: moving,
               // 1 at full speed, 0 at rest, between while it eases.
-              pace: Math.round(Drift.ease(ramp) * 1000) / 1000,
+              pace: Math.round(Drift.ease(spanned && root.spanState.clock ? root.spanState.clock.ramp : ramp) * 1000) / 1000,
               refresh: refresh,
               fps: Math.round(refresh / frameSkip * 10) / 10,
               // The gaps between redraws since the last status, against the gap
@@ -812,10 +1009,13 @@ Item {
               driftSeconds: Math.round(driftTime),
               panDistance: Math.round(panDistance),
               // One crossing of the image's width at the current speed and zoom.
-              crossSeconds: Math.round(area.width > screenW && scene.speed > 0
-                ? Drift.period(area.width - screenW, scene.speed, 1) / 2 : 0),
+              // (Spanned: of the box the screens fill, at the sharpest one's level.)
+              crossSeconds: Math.round(spanned
+                ? (spanned.span.area.width > spanned.span.boxW && scene.speed > 0
+                   ? Drift.period(spanned.span.area.width - spanned.span.boxW, scene.speed, 1) / 2 : 0)
+                : area.width > screenW && scene.speed > 0 ? Drift.period(area.width - screenW, scene.speed, 1) / 2 : 0),
               // How long the nearest stars take to cross the screen.
-              nearestCrossSeconds: Math.round(scene.layered && scene.speed > 0 ? screenW / (scene.speed * (1 + scene.maxFactor)) : 0)
+              nearestCrossSeconds: Math.round(scene.layered && scene.speed > 0 ? viewW / unit / (scene.speed * (1 + scene.maxFactor)) : 0)
             }
           }
 
@@ -839,7 +1039,7 @@ Item {
               // logged), as long as the image itself is there.
               if (decoded && baseGrid.anyReady()) shown = true
             }
-            if (holding && root.pendingConfig === null && !holdFade.running && settled()) holdFade.start()
+            if (holding && root.pendingConfig === null && !root.draftWaits && !holdFade.running && settled()) holdFade.start()
           }
 
           // The picture as it was just before a change that reloads the tiles,
@@ -878,7 +1078,7 @@ Item {
             tiles: scene.baseTiles
             format: scene.info ? scene.info.format : "jpg"
             level: panel.level; tile: panel.tile; dpr: panel.dpr
-            screenW: panel.screenW; screenH: panel.screenH; margin: panel.margin
+            screenW: panel.gridW; screenH: panel.gridH; margin: panel.margin
             firstCol: panel.firstTiles[0]; firstRow: panel.firstTiles[1]
             onTileSettled: if (!panel.shown || panel.holding) Qt.callLater(panel.checkShown)
           }
@@ -965,7 +1165,7 @@ Item {
 
           // The screen as a mesh of 16 px cells: the vertex shader marks, at
           // each corner, which planes have light near it.
-          readonly property size meshCells: Qt.size(Math.max(1, Math.ceil(screenW / 16)), Math.max(1, Math.ceil(screenH / 16)))
+          readonly property size meshCells: Qt.size(Math.max(1, Math.ceil(viewW / 16)), Math.max(1, Math.ceil(viewH / 16)))
 
           // The one pass that reaches the screen, once per redraw. An unused
           // sampler repeats the base; the shader skips it. Nothing else may be
@@ -1004,7 +1204,12 @@ Item {
             property vector4d factorsB: Qt.vector4d(layer5.factor, layer6.factor, layer7.factor, layer8.factor)
             property vector4d planesOnA: Qt.vector4d(layer1.on ? 1 : 0, layer2.on ? 1 : 0, layer3.on ? 1 : 0, layer4.on ? 1 : 0)
             property vector4d planesOnB: Qt.vector4d(layer5.on ? 1 : 0, layer6.on ? 1 : 0, layer7.on ? 1 : 0, layer8.on ? 1 : 0)
-            property vector2d screen: Qt.vector2d(panel.screenW, panel.screenH)
+            // The window in the pixels of the level drawn: drawn smaller, the
+            // level's pixels fall between the screen's and the pass's filters
+            // blend them. And the point the dolly and relief work about.
+            property vector2d screen: Qt.vector2d(panel.viewW, panel.viewH)
+            property vector2d centre: panel.spanned ? Qt.vector2d(panel.spanned.centreX, panel.spanned.centreY)
+              : Qt.vector2d(panel.screenW / 2, panel.screenH / 2)
             property vector2d baseSize: baseGrid.texels
             property real reliefAmount: scene.reliefAmount > 0 && reliefImage.status === Image.Ready ? scene.reliefAmount : 0
             property real dustOn: scene.dustSource && dustImage.status === Image.Ready ? 1 : 0
@@ -1251,8 +1456,8 @@ Item {
       level: layer.panel ? layer.panel.level : ({ width: 1, height: 1, cols: 1, rows: 1 })
       tile: layer.panel ? layer.panel.tile : 512
       dpr: layer.panel ? layer.panel.dpr : 1
-      screenW: layer.panel ? layer.panel.screenW : 0
-      screenH: layer.panel ? layer.panel.screenH : 0
+      screenW: layer.panel ? layer.panel.gridW : 0
+      screenH: layer.panel ? layer.panel.gridH : 0
       margin: layer.panel ? layer.panel.margin : 0
       firstCol: layer.panel ? layer.panel.firstTiles[2 * layer.slot] : 0
       firstRow: layer.panel ? layer.panel.firstTiles[2 * layer.slot + 1] : 0

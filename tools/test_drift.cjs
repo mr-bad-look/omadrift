@@ -692,6 +692,7 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
     assert.deepStrictEqual([a.level, a.unit, a.scale, a.width, a.height], [15, 1, 1, 2880, 1920])
     assert.deepStrictEqual([b.level, b.unit, b.scale, b.width, b.height], [14, 0.5, 1, 1920, 1080])
     assert.deepStrictEqual([a.offX, a.offY, b.offX, b.offY], [0, 0, 2880, 0])
+    assert.deepStrictEqual(b.span, { area: plan.area, boxW: plan.boxW, boxH: plan.boxH, offX: 2880, offY: 0, unit: 0.5 })
     assert.strictEqual(a.zoom, 0.5); assert.strictEqual(b.zoom, 0.25)
     // The box's centre, from each screen's corner, in its own pixels.
     assert.deepStrictEqual([a.centreX, a.centreY], [3360, 1080])
@@ -747,8 +748,7 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
     const frameOf = (plan, name, distance, t) => {
       const s = plan.screens[name], tile = 512, wrap = D.wrapTiles(info, s.level)
       return D.frame(distance, t, { phase: 1.1, tile, margin: 64, layered: true, factors: [0.5, -0.3, 4, null],
-        wrapW: wrap.cols * tile, wrapH: wrap.rows * tile, screenW: s.width, screenH: s.height,
-        span: { area: plan.area, boxW: plan.boxW, boxH: plan.boxH, offX: s.offX, offY: s.offY, unit: s.unit } })
+        wrapW: wrap.cols * tile, wrapH: wrap.rows * tile, screenW: s.width, screenH: s.height, span: s.span })
     }
     for (const config of [{}, { wall: { b: { x: 1500, y: -220, scale: 0.8 } } }, { wall: { b: { scale: 1.25 } } }]) {
       const plan = planFor(config, 0.5), w = D.wall(Object.assign({ span: true }, config), flat)
