@@ -203,9 +203,28 @@ function viewAt(distance, area, screenW, screenH, phase) {
 //   base: [x, y] the screen's top-left in the base's texture,
 //   planes: four numbers a plane, the same in the plane's texture (x, y) and
 //   in the plane's whole wrapped image (x, y) }.
+//   p.span, for a screen sharing one drifting image with others (spanDrift):
+//        { area, boxW, boxH, offX, offY, unit }. The view is then the
+//        group's (the box all of them fill, travelling over `area`), moved
+//        on by this screen's place in the box, and everything is worked out
+//        in the pixels of the sharpest screen's level and brought to this
+//        screen's own by `unit`: the same sums on every screen, so the
+//        picture meets at the seams. `distance` is then in those pixels too,
+//        and p.origin is not used.
 function frame(distance, t, p) {
-  var view = viewAt(distance, p.area, p.screenW, p.screenH, p.phase)
-  var cam = sway(t, p.layered ? LOOP_PX : 0, p.phase)
+  var view, cam, origin = p.origin
+  if (p.span) {
+    var g = p.span, u = g.unit
+    var box = viewAt(distance, g.area, g.boxW, g.boxH, p.phase)
+    var mid = travelOrigin(g.area, g.boxW, g.boxH)
+    var loop = sway(t, p.layered ? LOOP_PX : 0, p.phase)
+    view = { x: (box.x + g.offX) * u, y: (box.y + g.offY) * u }
+    origin = { x: (mid.x + g.offX) * u, y: (mid.y + g.offY) * u }
+    cam = { x: loop.x * u, y: loop.y * u }
+  } else {
+    view = viewAt(distance, p.area, p.screenW, p.screenH, p.phase)
+    cam = sway(t, p.layered ? LOOP_PX : 0, p.phase)
+  }
   var tile = p.tile
   var col = firstTile(view.x - p.margin, tile, false)
   var row = firstTile(view.y - p.margin, tile, false)
@@ -218,7 +237,7 @@ function frame(distance, t, p) {
       planes.push(0, 0, 0, 0)
       continue
     }
-    var at = planeView(view, p.origin, cam, f)
+    var at = planeView(view, origin, cam, f)
     var c = firstTile(at.x - p.margin, tile, true)
     var r = firstTile(at.y - p.margin, tile, true)
     first.push(c, r)
@@ -747,8 +766,163 @@ function wallToScreen(rect, r) {
 function spanPicture(bounds, rect, pw, ph, whole) { return wallToScreen(rect, wallPicture(bounds, pw, ph, whole)) }
 function spanBox(bounds, rect) { return wallToScreen(rect, bounds) }
 
+// ---------- A drifting image across several screens ----------
+//
+// The screens one picture spans (spanMembers) can share a drifting image
+// too: one camera travels over it, and each screen shows the part of its view
+// that lies under the screen's rectangle on the wall.
+//
+// The zoom is the sharpest screen's (the one with the most pixels to a wall
+// unit): it draws its level pixel for pixel, as a screen on its own does, and
+// that settles how much of the image a wall unit covers. Every other screen
+// shows the same: it takes the level at or just finer than it needs and draws
+// it a little smaller. (A level up to SPAN_UPSCALE too coarse is drawn that
+// much larger instead: a quarter of the tiles, for a softening nobody sees.)
+var SPAN_UPSCALE = 1.03
+
+// The plan for a drifting image across the wall's members.
+//   image    { info, content, maxZoom }: the .dzi's fields, the part of the
+//            image the view may cover, the finest zoom whose tiles are here
+//   zoom     the zoom asked for
+//   wall     Drift.wall's answer
+//   screens  [{ name, dpr, width, height }], sizes in logical pixels
+// Returns null unless at least two members are known, else
+//   lead            the sharpest screen's name
+//   zoom, minZoom, maxZoom   the lead's zoom in use and its limits: no wider
+//                   than keeps the whole box on the image
+//   level, area     the lead's level, and the content rectangle at it
+//   boxW, boxH      the box the members fill, in the lead's level pixels
+//   screens[name]   level; unit, its level's pixels to one of the lead's;
+//                   scale, screen pixels to one of its level's (1 on the
+//                   lead); offX, offY, its corner in the box (lead pixels);
+//                   width, height, the screen in its level's pixels;
+//                   centreX, centreY, the box's centre from the screen's
+//                   corner, and reach, the farthest the screen gets from it
+//                   (its level's pixels); zoom, screen pixels to one pixel
+//                   of the whole image.
+function spanDrift(image, zoom, wall, screens) {
+  var info = image ? image.info : null
+  if (!info || !wall || !wall.bounds || !Array.isArray(wall.members)) return null
+  var named = {}, list = Array.isArray(screens) ? screens : []
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].width > 0 && list[i].height > 0) named[list[i].name] = list[i]
+  var dense = {}, lead = "", most = 0, count = 0
+  for (var j = 0; j < wall.members.length; j++) {
+    var name = wall.members[j], s = named[name], r = wall.rects[name]
+    if (!s || !r || !(r.scale > 0)) continue
+    dense[name] = (s.dpr > 0 ? s.dpr : 1) / r.scale
+    count++
+    if (dense[name] > most * (1 + 1e-9)) { most = dense[name]; lead = name }
+  }
+  if (count < 2) return null
+  var top = maxLevel(info.width, info.height)
+  var c = image.content
+  var sound = !!c && [c.x, c.y, c.width, c.height].every(finite) && c.width > 0 && c.height > 0
+  var whole = sound ? c : { width: info.width, height: info.height }
+  // The box in the lead's screen pixels, which are its level's pixels.
+  var boxW = wall.bounds.width * most, boxH = wall.bounds.height * most
+  var fit = Math.min(whole.width / Math.max(1, boxW), whole.height / Math.max(1, boxH))
+  var minZoom = fit >= 1 ? Math.max(1 / 16, Math.pow(2, -Math.floor(Math.log(fit) / Math.LN2))) : 1
+  var maxZoom = image.maxZoom > 0 ? Math.min(1, Number(image.maxZoom)) : 1
+  var asked = Math.min(maxZoom, Math.max(minZoom, zoom > 0 ? Number(zoom) : 0.5))
+  var level = levelFor(info, asked)
+  // Planes wrap around after the same stretch of sky at every level down to
+  // a sixteenth (wrapTiles), so no screen goes coarser than that.
+  var floor = Math.min(level, Math.max(0, top - WRAP_LEVELS))
+  var out = { lead: lead, zoom: Math.pow(2, level - top), minZoom: minZoom, maxZoom: maxZoom, level: level,
+              area: contentAt(info, level, image.content), boxW: boxW, boxH: boxH, screens: {} }
+  for (var name2 in dense) {
+    var sc = named[name2], rect = wall.rects[name2], dpr = sc.dpr > 0 ? sc.dpr : 1
+    var share = dense[name2] / most
+    var own = name2 === lead ? level
+      : Math.max(floor, Math.min(level, level + Math.ceil(Math.log(share / SPAN_UPSCALE) / Math.LN2 - 1e-9)))
+    var unit = Math.pow(2, own - level), scale = share / unit
+    var offX = (rect.x - wall.bounds.x) * most, offY = (rect.y - wall.bounds.y) * most
+    var w = Math.ceil(sc.width * dpr) / scale, h = Math.ceil(sc.height * dpr) / scale
+    var cx = (boxW / 2 - offX) * unit, cy = (boxH / 2 - offY) * unit
+    var far = Math.max(Math.abs(cx), Math.abs(w - cx)), down = Math.max(Math.abs(cy), Math.abs(h - cy))
+    out.screens[name2] = { level: own, unit: unit, scale: scale, offX: offX, offY: offY, width: w, height: h,
+                           centreX: cx, centreY: cy, reach: Math.sqrt(far * far + down * down),
+                           zoom: scale * Math.pow(2, own - top) }
+  }
+  return out
+}
+
+// The room a screen keeps around itself for what the relief and the dolly
+// bring into view: both grow with the distance from the centre they work
+// about, which for a spanned screen is the box's and may be far off. `reach`
+// is that distance, maxFactor the nearest plane's factor, relief the relief's.
+// Never less than a screen on its own keeps.
+var MARGIN = 64
+function spanMargin(reach, maxFactor, relief) {
+  var f = Math.abs(Number(maxFactor) || 0), r = Math.abs(Number(relief) || 0)
+  var need = f * DOLLY_AMOUNT * reach + r * (LOOP_PX * 1.3 + (1 + DOLLY_AMOUNT) * reach)
+  return Math.max(MARGIN, Math.ceil(need / 16 + 0.5) * 16)
+}
+
+// The part of the image each member looks at when the box sits in the middle
+// of its range, as shares of the image's width and height: what the picker
+// draws for a drifting image not yet shown. plan is spanDrift's.
+function spanRegions(plan, info) {
+  var out = {}
+  if (!plan || !info) return out
+  var size = levelSize(info, plan.level), mid = travelOrigin(plan.area, plan.boxW, plan.boxH)
+  for (var name in plan.screens) {
+    var s = plan.screens[name]
+    out[name] = { x: (mid.x + s.offX) / size.width, y: (mid.y + s.offY) / size.height,
+                  width: s.width / s.unit / size.width, height: s.height / s.unit / size.height }
+  }
+  return out
+}
+
+// The spanned screens' one clock. Each screen redraws on its own display's
+// beat, so the view cannot be something each adds to as it goes: two screens
+// counting frames at different rates would creep apart. It is a function of
+// the time instead:
+//   clock  { t, s, ramp, at, moving }: seconds of motion and distance
+//          travelled as they were at the moment `at` (milliseconds), how far
+//          the easing has got, and whether the view was to move since then
+// clockAdvance brings the clock to `now` (the view easing to a stop or away
+// as a screen's own does; a gap of more than a second while moving counts as
+// one second), and clockRead says where it is at a moment near `at`.
+function clockAdvance(clock, now, speed) {
+  var gap = (now - clock.at) / 1000
+  if (!(gap > 0)) return clock
+  var t = clock.t, s = clock.s, ramp = clock.ramp
+  // At rest it stops for good, so however long the gap, the easing ends it.
+  var left = Math.min(gap, clock.moving ? 1 : EASE_SECONDS + 0.5)
+  while (left > 0 && (clock.moving || ramp > 0)) {
+    var dt = Math.min(left, 1 / 30)
+    var before = ramp
+    ramp = rampToward(ramp, clock.moving, dt)
+    // The mean of the speed across the step: exact enough for steps this short.
+    var gain = (ease(before) + ease(ramp)) / 2
+    t += dt * gain
+    s += speed * dt * gain
+    left -= dt
+  }
+  return { t: t, s: s, ramp: ramp, at: now, moving: clock.moving }
+}
+function clockRead(clock, ms, speed) {
+  var dt = (ms - clock.at) / 1000 * ease(clock.ramp)
+  return { t: clock.t + dt, s: clock.s + speed * dt }
+}
+// A screen's own reading of the time, for clockRead. The clock's milliseconds
+// jitter by one or two against the display's frames, which would make the
+// steps uneven, so a screen counts whole frames (frameTime) and leans gently
+// toward the clock: `local` is its last reading, `step` the frames since in
+// milliseconds, `now` the clock. Far off (first use, a stall, the screen
+// uncovered again), it takes the clock's time as it is.
+function clockFollow(local, step, now) {
+  var next = local + step
+  var off = now - next
+  if (!(Math.abs(off) <= 100)) return now
+  return next + Math.max(-0.5, Math.min(0.5, off * 0.02))
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { CATEGORIES: CATEGORIES, GROUP_CATEGORY: GROUP_CATEGORY, categoryOf: categoryOf, categoryList: categoryList, inCategory: inCategory, ringOffset: ringOffset,
+  module.exports = { spanDrift: spanDrift, spanMargin: spanMargin, spanRegions: spanRegions, MARGIN: MARGIN, SPAN_UPSCALE: SPAN_UPSCALE,
+                     clockAdvance: clockAdvance, clockRead: clockRead, clockFollow: clockFollow,
+                      CATEGORIES: CATEGORIES, GROUP_CATEGORY: GROUP_CATEGORY, categoryOf: categoryOf, categoryList: categoryList, inCategory: inCategory, ringOffset: ringOffset,
                      spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
                      imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
                      driftScreens: driftScreens, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,

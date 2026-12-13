@@ -667,4 +667,225 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.strictEqual(D.ringOffset(0, 0), 0)
 }
 
+// A drifting image across several screens.
+{
+  const close = (a, b, what, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${what || ""}: ${a} vs ${b}`)
+  const image = { info, content: { x: 64, y: 64, width: 45552, height: 28278 }, maxZoom: 1 }
+  // A dense laptop panel (two pixels to a wall unit) and a desk screen of one.
+  const screens = [{ name: "a", dpr: 2, x: 0, y: 0, width: 1440, height: 960 },
+                   { name: "b", dpr: 1, x: 1440, y: 0, width: 1920, height: 1080 }]
+  const flat = [{ name: "a", x: 0, y: 0, width: 1440, height: 960 }, { name: "b", x: 1440, y: 0, width: 1920, height: 1080 }]
+  const planFor = (config, zoom) => D.spanDrift(image, zoom, D.wall(Object.assign({ span: true }, config), flat), screens)
+
+  assert.strictEqual(D.spanDrift(image, 0.5, D.wall({}, flat), screens), null, "no span, no plan")
+  assert.strictEqual(D.spanDrift({ info: null }, 0.5, D.wall({ span: true }, flat), screens), null, "no image, no plan")
+
+  // The default arrangement: the laptop leads at the level its zoom names,
+  // and the desk screen, half as dense, is pixel for pixel one level down.
+  {
+    const plan = planFor({}, 0.5)
+    assert.strictEqual(plan.lead, "a")
+    assert.strictEqual(plan.level, 15)
+    assert.strictEqual(plan.zoom, 0.5)
+    assert.deepStrictEqual([plan.boxW, plan.boxH], [3360 * 2, 1080 * 2], "the box in the lead's pixels")
+    const a = plan.screens.a, b = plan.screens.b
+    assert.deepStrictEqual([a.level, a.unit, a.scale, a.width, a.height], [15, 1, 1, 2880, 1920])
+    assert.deepStrictEqual([b.level, b.unit, b.scale, b.width, b.height], [14, 0.5, 1, 1920, 1080])
+    assert.deepStrictEqual([a.offX, a.offY, b.offX, b.offY], [0, 0, 2880, 0])
+    assert.strictEqual(a.zoom, 0.5); assert.strictEqual(b.zoom, 0.25)
+    // The box's centre, from each screen's corner, in its own pixels.
+    assert.deepStrictEqual([a.centreX, a.centreY], [3360, 1080])
+    assert.deepStrictEqual([b.centreX, b.centreY], [(3360 - 2880) / 2, 540])
+    close(a.reach, Math.hypot(3360, 1080), "the laptop's far corner")
+    close(b.reach, Math.hypot(1920 - 240, 540), "the desk screen's far corner")
+  }
+
+  // Resized on the wall, a screen needs a level between two: it takes the
+  // finer and draws it smaller. Enlarged, it is less dense still.
+  {
+    const small = planFor({ wall: { b: { scale: 0.8 } } }, 0.5).screens.b    // 1.25 pixels a unit: 0.625 of the lead
+    assert.deepStrictEqual([small.level, small.unit], [15, 1])
+    close(small.scale, 0.625, "drawn at"); close(small.width, 1920 / 0.625, "its level pixels across")
+    close(small.zoom, 0.5 * 0.625, "its zoom")
+    const large = planFor({ wall: { b: { scale: 1.25 } } }, 0.5).screens.b   // 0.8 a unit: 0.4 of the lead
+    assert.deepStrictEqual([large.level, large.unit], [14, 0.5])
+    close(large.scale, 0.8, "drawn at"); close(large.width, 2400, "its level pixels across")
+    // Whatever the scale, a screen's width in the lead's pixels is its
+    // width on the wall times the lead's density.
+    for (const scale of [0.5, 0.63, 0.8, 0.97, 1, 1.25, 1.7, 2.6]) {
+      const plan = planFor({ wall: { b: { scale } } }, 0.5), b = plan.screens.b
+      const dense = Math.max(2, 1 / scale)
+      close(b.width / b.unit, 1920 * scale * dense, `scale ${scale} width`, 1e-6)
+      assert.ok(b.scale > 0.5 && b.scale <= D.SPAN_UPSCALE + 1e-9 || plan.lead === "b", `scale ${scale} draws at ${b.scale}`)
+    }
+    // A level a hair too coarse is drawn that much larger, not four times the tiles smaller.
+    const hair = planFor({ wall: { b: { scale: 0.99 } } }, 0.5).screens.b    // 0.505 of the lead
+    assert.strictEqual(hair.level, 14); close(hair.scale, 1 / 0.99, "a hair larger")
+    // Shrunk far enough, the desk screen is the sharpest and leads.
+    const lead = planFor({ wall: { b: { scale: 0.4 } } }, 0.5)
+    assert.strictEqual(lead.lead, "b"); assert.strictEqual(lead.screens.b.scale, 1)
+    close(lead.screens.a.scale, 0.8, "the laptop drawn smaller")
+  }
+
+  // The zoom: no wider than keeps the box on the image, no finer than the
+  // tiles that are here, and no screen coarser than a sixteenth.
+  {
+    assert.strictEqual(planFor({}, 0.125).minZoom, 0.25, "6720 px of box need a quarter of 45552")
+    assert.strictEqual(planFor({}, 0.125).level, 14)
+    assert.strictEqual(planFor({}, 0.125).screens.b.level, 13)
+    assert.strictEqual(D.spanDrift(Object.assign({}, image, { maxZoom: 0.5 }), 1, D.wall({ span: true }, flat), screens).level, 15)
+    const tiny = D.spanDrift({ info, content: null, maxZoom: 1 }, 1 / 16,
+      D.wall({ span: true }, [{ name: "a", x: 0, y: 0, width: 300, height: 200 }, { name: "b", x: 300, y: 0, width: 300, height: 200 }]),
+      [{ name: "a", dpr: 2, width: 300, height: 200 }, { name: "b", dpr: 1, width: 300, height: 200 }])
+    assert.strictEqual(tiny.level, 12); assert.strictEqual(tiny.screens.b.level, 12, "held at a sixteenth")
+    close(tiny.screens.b.scale, 0.5, "and drawn at half")
+  }
+
+  // The frame: the same point of the image on both sides of a seam, and the
+  // same slide of every plane, whatever each screen's level.
+  {
+    const frameOf = (plan, name, distance, t) => {
+      const s = plan.screens[name], tile = 512, wrap = D.wrapTiles(info, s.level)
+      return D.frame(distance, t, { phase: 1.1, tile, margin: 64, layered: true, factors: [0.5, -0.3, 4, null],
+        wrapW: wrap.cols * tile, wrapH: wrap.rows * tile, screenW: s.width, screenH: s.height,
+        span: { area: plan.area, boxW: plan.boxW, boxH: plan.boxH, offX: s.offX, offY: s.offY, unit: s.unit } })
+    }
+    for (const config of [{}, { wall: { b: { x: 1500, y: -220, scale: 0.8 } } }, { wall: { b: { scale: 1.25 } } }]) {
+      const plan = planFor(config, 0.5), w = D.wall(Object.assign({ span: true }, config), flat)
+      for (const [distance, t] of [[0, 0], [12345.6, 777.7], [987654.3, 31.4]]) {
+        const fa = frameOf(plan, "a", distance, t), fb = frameOf(plan, "b", distance, t)
+        const a = plan.screens.a, b = plan.screens.b
+        // A wall point, as each screen's level pixels, back to whole-image pixels.
+        const full = (s, f, wx, wy, rect) => {
+          const px = (wx - rect.x) / rect.width * s.width, py = (wy - rect.y) / rect.height * s.height
+          const shift = Math.pow(2, 16 - s.level)
+          return [(f.view.x + px) * shift, (f.view.y + py) * shift]
+        }
+        const pa = full(a, fa, 1440, 400, w.rects.a), pb = full(b, fb, 1440, 400, w.rects.b)
+        close(pa[0], pb[0], "seam x", 1e-6); close(pa[1], pb[1], "seam y", 1e-6)
+        // The planes: each one's slide against the image, in whole-image pixels.
+        for (let k = 0; k < 3; k++) {
+          const slide = (s, f) => {
+            const tile = 512, shift = Math.pow(2, 16 - s.level)
+            const x = f.planes[4 * k] + f.first[2 + 2 * k] * tile, y = f.planes[4 * k + 1] + f.first[3 + 2 * k] * tile
+            return [(x - f.view.x) * shift, (y - f.view.y) * shift]
+          }
+          const sa = slide(a, fa), sb = slide(b, fb)
+          close(sa[0], sb[0], `plane ${k} slide x`, 1e-6); close(sa[1], sb[1], `plane ${k} slide y`, 1e-6)
+          // And where it wraps: the same stretch of sky at both levels.
+          const wa = D.wrapTiles(info, a.level).cols * 512 * Math.pow(2, 16 - a.level)
+          const wb = D.wrapTiles(info, b.level).cols * 512 * Math.pow(2, 16 - b.level)
+          assert.strictEqual(wa, wb, "planes wrap after the same stretch")
+          // The plane's own image under each screen's corner differs by what
+          // the corners differ by, give or take whole turns of the wrap.
+          const sa2 = Math.pow(2, 16 - a.level), sb2 = Math.pow(2, 16 - b.level)
+          const apart = (fa.planes[4 * k + 2] * sa2 - fb.planes[4 * k + 2] * sb2) - (fa.view.x * sa2 - fb.view.x * sb2)
+          const turns = apart / wa
+          close(turns, Math.round(turns), `plane ${k} in its wrapped image`, 1e-9)
+        }
+        // The camera's loop and the dolly: one camera.
+        close(fa.camera.x * Math.pow(2, 16 - a.level), fb.camera.x * Math.pow(2, 16 - b.level), "loop x")
+        assert.strictEqual(fa.dolly, fb.dolly)
+      }
+      // The box travels inside the content rectangle.
+      const lead = plan.screens[plan.lead]
+      for (let d = 0; d < 4e5; d += 7919) {
+        const f = frameOf(plan, plan.lead, d, 0)
+        const x = f.view.x / lead.unit - lead.offX, y = f.view.y / lead.unit - lead.offY
+        assert.ok(x >= plan.area.x - 1e-6 && x + plan.boxW <= plan.area.x + plan.area.width + 1e-6, "box inside, across")
+        assert.ok(y >= plan.area.y - 1e-6 && y + plan.boxH <= plan.area.y + plan.area.height + 1e-6, "box inside, down")
+      }
+    }
+    // A screen on its own is worked out exactly as before.
+    const alone = { area: D.contentAt(info, 15, image.content), screenW: 2880, screenH: 1920, phase: 1.1, tile: 512, margin: 64,
+                    layered: true, factors: [0.5, null], wrapW: 46 * 512, wrapH: 32 * 512 }
+    alone.origin = D.travelOrigin(alone.area, 2880, 1920)
+    const f = D.frame(4321.5, 99, alone), v = D.viewAt(4321.5, alone.area, 2880, 1920, 1.1), cam = D.sway(99, D.LOOP_PX, 1.1)
+    assert.deepStrictEqual(f.view, v); assert.deepStrictEqual(f.camera, cam)
+    const at = D.planeView(v, alone.origin, cam, 0.5)
+    assert.strictEqual(f.planes[0], at.x - f.first[2] * 512)
+  }
+
+  // The dolly's centre is one point of the wall: as each screen sees it, it
+  // is the same point of the image.
+  {
+    const config = { wall: { b: { x: 1500, y: -220, scale: 0.8 } } }
+    const plan = planFor(config, 0.5), w = D.wall(Object.assign({ span: true }, config), flat)
+    const centre = name => {
+      const s = plan.screens[name], r = w.rects[name]
+      return [r.x + s.centreX / s.width * r.width, r.y + s.centreY / s.height * r.height]
+    }
+    close(centre("a")[0], centre("b")[0], "centre x", 1e-6); close(centre("a")[1], centre("b")[1], "centre y", 1e-6)
+    close(centre("a")[0], w.bounds.x + w.bounds.width / 2, "the box's middle", 1e-6)
+  }
+
+  // Room for what the relief and dolly bring in: as a screen alone has, or
+  // more when the centre is far away.
+  assert.strictEqual(D.spanMargin(1730, 2.5 * 4.3, 0.03), 64 + 48)
+  assert.strictEqual(D.spanMargin(900, 1, 0.012), 64)
+  assert.ok(D.spanMargin(4000, 10.8, 0.03) >= 10.8 * 0.002 * 4000 + 0.03 * 4000)
+
+  // What the picker draws before a drifting image is shown: each screen's
+  // share of the box, the box in the middle of the content.
+  {
+    const plan = planFor({}, 0.5), regions = D.spanRegions(plan, info)
+    close(regions.a.x + regions.a.width, regions.b.x, "side by side", 1e-9)
+    close(regions.a.width, 2880 / 22840, "the laptop's share", 1e-9)
+    close(regions.b.width, 3840 / 22840, "the desk screen's share", 1e-9)
+    close(regions.a.x + (regions.a.width + regions.b.width) / 2, (32 + 22776 / 2) / 22840, "centred on the content", 1e-6)
+  }
+
+  // The shared clock: where the view is depends on the time alone, however
+  // often each screen asks.
+  {
+    const start = { t: 10, s: 100, ramp: 0, at: 0, moving: true }
+    let often = start, seldom = start
+    for (let ms = 1000 / 120; ms <= 20000 + 1e-6; ms += 1000 / 120) often = D.clockAdvance(often, ms, 8)
+    for (let ms = 1000 / 24; ms <= 20000 + 1e-6; ms += 1000 / 24) seldom = D.clockAdvance(seldom, ms, 8)
+    close(often.at, seldom.at, "same moment", 1e-6)
+    close(often.s, seldom.s, "same distance at 120 and 24 a second", 1e-3)
+    close(often.t, seldom.t, "same time", 1e-4)
+    // Up to speed after the easing: 20 s less half the ramp.
+    close(often.t, 10 + 20 - D.EASE_SECONDS / 2, "eased away", 1e-3)
+    close(often.s, 100 + 8 * (20 - D.EASE_SECONDS / 2), "distance", 1e-2)
+    assert.strictEqual(often.ramp, 1)
+    // Read a little either side of the moment it was brought to.
+    close(D.clockRead(often, often.at + 5, 8).s, often.s + 8 * 0.005, "5 ms on")
+    close(D.clockRead(often, often.at - 5, 8).s, often.s - 8 * 0.005, "5 ms back")
+    // Told to stop, it eases to rest and stays there however long it is left.
+    const stopping = Object.assign({}, often, { moving: false })
+    const rest = D.clockAdvance(stopping, often.at + 60000, 8)
+    close(rest.s, often.s + 8 * D.EASE_SECONDS / 2, "eased to rest", 1e-2)
+    assert.strictEqual(rest.ramp, 0)
+    assert.deepStrictEqual(D.clockAdvance(rest, rest.at + 5000, 8), Object.assign({}, rest, { at: rest.at + 5000 }), "at rest nothing moves")
+    // A stall while moving counts as one second.
+    const stalled = D.clockAdvance(often, often.at + 30000, 8)
+    close(stalled.s, often.s + 8, "one second's worth", 1e-6)
+    // Time standing still or running backwards changes nothing.
+    assert.strictEqual(D.clockAdvance(often, often.at, 8), often)
+    assert.strictEqual(D.clockAdvance(often, often.at - 10, 8), often)
+  }
+  // A screen's reading of the time: whole frames, leaning toward the clock.
+  {
+    let local = 0, now = 0, worst = 0
+    // A display that says 60 a second and shows 59.94: the count runs fast.
+    for (let i = 0; i < 6000; i++) {
+      now += 1000 / 59.94 + (i % 2 ? 1.5 : -1.5)      // the clock's jitter
+      local = D.clockFollow(local, 1000 / 60, now)
+      if (i > 600) worst = Math.max(worst, Math.abs(local - now))
+    }
+    assert.ok(worst < 3, `stays with the clock: ${worst} ms`)
+    // Its steps stay even despite the jitter.
+    let last = local, uneven = 0
+    for (let i = 0; i < 600; i++) {
+      now += 1000 / 60 + (i % 2 ? 1.5 : -1.5)
+      local = D.clockFollow(local, 1000 / 60, now)
+      uneven = Math.max(uneven, Math.abs(local - last - 1000 / 60)); last = local
+    }
+    assert.ok(uneven < 0.1, `even steps: ${uneven} ms`)
+    assert.strictEqual(D.clockFollow(0, 16, 5000), 5000, "far off, it takes the clock's time")
+    assert.strictEqual(D.clockFollow(NaN, 16, 5000), 5000)
+  }
+}
+
 console.log("drift: ok")
