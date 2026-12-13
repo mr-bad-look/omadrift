@@ -560,22 +560,45 @@ Item {
       height: layout.height
       focus: true
       Keys.onPressed: function(event) { regain.tries = 0; root.key(event) }
-      // The picker can lose the keyboard when a screen's background is
-      // replaced under it (a window of this same shell coming or going). It
-      // lets go and takes hold again at once, a few times at most; keys
-      // pressed in that instant are missed.
-      onActiveFocusChanged: if (!activeFocus && root.opened && !regain.running) regain.release()
+      // The picker can lose the keyboard when a screen's background window
+      // comes or goes under it: some compositors hand the keyboard elsewhere
+      // when a window of this same shell appears on another screen. The
+      // service says when one has (windowChanges). A loss within a few
+      // seconds of that is taken back: the window lets go of the keyboard and
+      // takes hold again, until it has it. A loss with no such change behind
+      // it (something else opened over the picker) is left alone. Keys
+      // pressed while the keyboard is away are missed.
+      onActiveFocusChanged: {
+        if (activeFocus) return
+        regain.lostAt = Date.now()
+        if (root.opened && !regain.running && regain.ours(regain.changedAt)) regain.release()
+      }
+      Connections {
+        target: root.service
+        function onWindowChangesChanged() {
+          regain.changedAt = Date.now()
+          regain.tries = 0
+          if (root.opened && !stage.activeFocus && !regain.running && regain.ours(regain.lostAt)) regain.release()
+        }
+      }
       Timer {
         id: regain
+        // When a background window last came or went, and when the keyboard
+        // was last lost.
+        property double changedAt: 0
+        property double lostAt: 0
+        // Re-takes in a row that did not bring the keyboard back.
         property int tries: 0
         property bool letGo: false
         interval: 30
         repeat: true
+        function ours(when) { return Date.now() - when < 4000 }
         function release() {
-          if (tries >= 24) return
+          if (tries >= 8) return
           tries++
           letGo = true
           window.shownKeyboardFocus = WlrKeyboardFocus.None
+          interval = 30
           start()
         }
         onTriggered: {
@@ -583,16 +606,17 @@ Item {
             letGo = false
             window.shownKeyboardFocus = WlrKeyboardFocus.Exclusive
             stage.forceActiveFocus()
-            interval = 120   // time for the keyboard to come back before trying again
+            interval = 120   // time for the keyboard to come back before looking
             return
           }
-          interval = 30
           stop()
-          if (root.opened && !stage.activeFocus) release()
+          if (!root.opened) return
+          if (stage.activeFocus) tries = 0
+          else release()
         }
       }
       Component.onCompleted: forceActiveFocus()
-      Connections { target: root; function onOpenedChanged() { if (root.opened) stage.forceActiveFocus() } }
+      Connections { target: root; function onOpenedChanged() { regain.tries = 0; if (root.opened) stage.forceActiveFocus() } }
 
       Column {
         id: layout

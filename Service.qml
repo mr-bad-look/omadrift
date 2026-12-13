@@ -198,6 +198,10 @@ Item {
   // left to the usual wallpaper, a video one should keep playing.
   property int shownPanels: 0
   property int shownStills: 0
+  // Counts every time a screen's drift or still window comes into view or
+  // leaves it. The picker watches it: a compositor may hand the keyboard
+  // elsewhere at that moment, and the picker then takes it back.
+  property int windowChanges: 0
   readonly property bool hidingStock: switchedOn && shownPanels > 0
     && shownPanels + shownStills >= Quickshell.screens.length
   readonly property string videoMarker: home + "/.local/state/omadrift-owe-paused"
@@ -560,8 +564,14 @@ Item {
         if (wantsStill) stillStays = false
         else if (stillShown) { stillStays = true; stillLeaves.waits = 0; stillLeaves.restart() }
       }
-      onStillShownChanged: if (stillShown && driftStays) { driftLeaves.waits = 9; driftLeaves.restart() }
-      onDriftShownChanged: if (driftShown && stillStays) { stillLeaves.waits = 9; stillLeaves.restart() }
+      onStillShownChanged: {
+        root.windowChanges++
+        if (stillShown && driftStays) { driftLeaves.waits = 9; driftLeaves.restart() }
+      }
+      onDriftShownChanged: {
+        root.windowChanges++
+        if (driftShown && stillStays) { stillLeaves.waits = 9; stillLeaves.restart() }
+      }
       Timer {
         id: driftLeaves
         property int waits: 0
