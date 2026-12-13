@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "mr-bad-look.omadrift",
   "name": "Omadrift",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "author": "mr-bad-look",
   "license": "MIT",
   "description": "Desktop background that drifts slowly across space telescope images, their stars moving by their approximate distances, with a picker for what each screen shows",
