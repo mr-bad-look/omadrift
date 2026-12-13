@@ -19,8 +19,9 @@ import "Drift.js" as Drift
 // Everything is written to ~/.config/omadrift/config.json, which the service
 // follows live.
 //
-// With more than one screen, "Span screens" shows one still across the screens
-// that share a choice, and "Arrange" shrinks the picker to a small panel in
+// With more than one screen, "Span screens" shows one picture, still or
+// drifting, across the screens that share a choice, and "Arrange" shrinks
+// the picker to a small panel in
 // which the screens are moved and resized until the picture lines up across
 // their edges; the real screens follow as it is done.
 Item {
@@ -132,19 +133,43 @@ Item {
     var r = spanOn ? wall.rects[scene.name] : null
     return r || scene.modelData
   }
-  // The still the members show between them; null when it is something else.
+  // The picture the members show between them, a still or a drifting image;
+  // null when it is the soft glow, which each screen makes for itself.
   readonly property var spanEntry: {
     for (var s of scenes) {
       if (wall.members.indexOf(s.name) < 0) continue
-      return s.show === "photo" ? entryOfKey(keyOf(s)) : null
+      return s.show === "photo" || s.show === "drift" ? entryOfKey(keyOf(s)) : null
     }
     return null
   }
-  // What every screen shares is a drifting image, which is not spanned yet.
-  readonly property bool spanWaits: spanOn && wall.members.length > 1 && spanEntry === null
+  // The part of a drifting image the screens show between them (the box
+  // around them on the wall), as shares of its picture: where the view is
+  // now, or, for one not shown yet, the middle at the zoom it would start at.
+  function spanRegionFor(e, pending, names, tick) {
+    if (!e || e.kind !== "drift") return Qt.rect(0, 0, 1, 1)
+    if (!pending && service) {
+      var now = service.spanLooking()
+      if (now) return Qt.rect(now.x, now.y, now.width, now.height)
+    }
+    var content = e.content, box = boxAround(names)
+    if (!content || !(content.width > 0) || !(box.width > 0) || !service) return Qt.rect(0.3, 0.3, 0.4, 0.4)
+    // The sharpest screen's pixels to a wall unit, as the service works it out.
+    var most = 0
+    for (var screen of service.spanScreens) {
+      var r = wall.rects[screen.name]
+      if (r && names.indexOf(screen.name) >= 0) most = Math.max(most, screen.dpr / r.scale)
+    }
+    var zoom = e.zoom > 0 ? e.zoom : 0.5
+    var w = box.width * most / (content.width * zoom), h = box.height * most / (content.height * zoom)
+    // Too wide for the image, the zoom is taken closer until the box fits.
+    while ((w > 1 || h > 1) && zoom < 1) { w /= 2; h /= 2; zoom *= 2 }
+    w = Math.min(1, w); h = Math.min(1, h)
+    return Qt.rect((1 - w) / 2, (1 - h) / 2, w, h)
+  }
+  readonly property rect spanRegion: spanRegionFor(spanEntry, false, wall.members, tick)
 
   // Arranging: the screens' places on the wall, tried on the real screens as
-  // they are changed (the service's wallDraft) and saved when a drag ends or
+  // they are changed (the service's tryWall) and saved when a drag ends or
   // the keys rest. `trial` is the arrangement being tried, for every screen.
   property bool arranging: false
   property string moving: ""
@@ -175,7 +200,7 @@ Item {
     var next = Object.assign({}, trial)
     next[name] = Object.assign({}, trial[name], change)
     trial = next
-    service.wallDraft = next
+    service.tryWall(next)
   }
   function saveTrial() {
     // Only the screens moved from where they sit by default are written down.
@@ -200,7 +225,7 @@ Item {
     if (!arranging) return
     saveSoon.stop()
     trial = service.wallDefaults()
-    service.wallDraft = trial
+    service.tryWall(trial)
     settings.write(Drift.withWall(settings.fresh(), "", Drift.wallAdjusted(trial, trial)))
     frameView(true)
   }
@@ -224,7 +249,7 @@ Item {
   }
   Timer { id: saveSoon; interval: 350; onTriggered: root.saveTrial() }
   // The saved arrangement has reached the service by now: stop trying.
-  Timer { id: stopTrying; interval: 900; onTriggered: if (!root.arranging && root.service) root.service.wallDraft = null }
+  Timer { id: stopTrying; interval: 900; onTriggered: if (!root.arranging && root.service) root.service.tryWall(null) }
   readonly property string arrangeHint: "Drag a screen · wheel resizes · Tab screen · arrows nudge (Shift 10) · + − size (Shift more) · 0 reset · Esc done"
 
   // ---------- Pictures ----------
@@ -371,7 +396,7 @@ Item {
       { value: "on", label: "Drift on", tip: "Omadrift on or off for every screen. Off shows the usual wallpaper. (o)" },
       { value: "behindWindows", label: "Behind windows", tip: "Keep drifting under tiled windows too; costs a redraw every frame there. (w)" } ]
     if (screenNames.length > 1) switches.push({ value: "span", label: "Span screens",
-      tip: "One still across the screens that share a choice, each showing its part of it. (s)" })
+      tip: "One picture, still or drifting, across the screens that share a choice, each showing its part of it. (s)" })
     if (screenNames.length > 1 && spanOn) switches.push({ value: "arrange", label: "Arrange",
       tip: "Move and resize the screens until the picture lines up across their edges. (r)" })
     return [
@@ -462,8 +487,7 @@ Item {
     if (row.key === "category") return ""
     if (row.key === "switches") {
       if (option.value !== "span" && option.value !== "arrange") return ""
-      // Said plainly: a drifting image is not spanned yet.
-      if (spanWaits || (entry && entry.kind === "drift")) return "Stills only for now: a drifting image still drifts on each screen by itself."
+      if (spanOn && wall.members.length > 1 && spanEntry === null) return "The soft glow is each screen's own: a still or a drifting image goes across them."
       return spanOn && wall.members.length < 2 ? "No screens share a picture now: show one on all screens." : ""
     }
     if (!lead || lead.show !== "drift") return "Nothing drifts on " + (target || "these screens") + "."
@@ -475,7 +499,12 @@ Item {
     }
     if (row.key === "zoom") {
       if (option.value > lead.maxZoom) return "Needs the full-detail tiles (setup --full)."
-      if (option.value < lead.minZoom) return "The image would no longer fill the screen."
+      // Sharing the image with other screens, the zoom is the sharpest
+      // screen's and the figures are for all of them together.
+      var across = lead.spanned ? service.spanPlan : null
+      if (option.value < lead.minZoom) return across ? "The image would no longer fill the screens." : "The image would no longer fill the screen."
+      if (across) return Math.min(100, Math.round(100 * across.boxW / (across.area.width * option.value / across.zoom)))
+        + "% of the image's width across the screens" + (across.lead ? ", pixel for pixel on " + across.lead + "." : ".")
       var area = lead.area
       return area && lead.zoom > 0 ? Math.min(100, Math.round(100 * lead.screenW / (area.width * option.value / lead.zoom))) + "% of the image's width on screen." : ""
     }
@@ -969,11 +998,12 @@ Item {
                   readonly property var pending: root.browsing && included && root.entry && root.entry.here && root.entry.key !== shownKey ? root.entry : null
                   readonly property var showing: pending || root.entryOfKey(shownKey) || root.allEntries[0] || null
                   readonly property var place: root.deskRect(scene)
-                  // One of the screens sharing a still: it shows its part of
-                  // the picture laid over the box around all of them.
+                  // One of the screens sharing a picture: it shows its part of
+                  // the picture laid over the box around all of them (for a
+                  // drifting image, of the part of it the box has in view).
                   readonly property rect box: root.preview.box
                   readonly property bool spanned: root.spanOn && box.width > 0 && root.preview.names.indexOf(scene.name) >= 0
-                    && !!showing && showing.kind === "photo"
+                    && !!showing && (showing.kind === "photo" || showing.kind === "drift")
                   x: desk.inset + Math.round((place.x - desk.bounds.x) * desk.ratio)
                   y: Math.round((place.y - desk.bounds.y) * desk.ratio)
                   width: Math.round(place.width * desk.ratio) - window.u(4)
@@ -998,7 +1028,9 @@ Item {
                       decodeHeight: window.u(mini.spanned ? 792 : 396)
                       // A drift shows only part of its image: the part in view
                       // now, or the middle at the zoom it would start at.
-                      region: mini.showing && mini.showing.kind === "drift" ? root.regionFor(mini.scene, mini.showing, mini.pending !== null, root.tick) : Qt.rect(0, 0, 1, 1)
+                      region: !mini.showing || mini.showing.kind !== "drift" ? Qt.rect(0, 0, 1, 1)
+                        : mini.spanned ? root.spanRegionFor(mini.showing, mini.pending !== null, root.preview.names, root.tick)
+                        : root.regionFor(mini.scene, mini.showing, mini.pending !== null, root.tick)
                       blurred: mini.showing ? mini.showing.kind === "glow" : false
                     }
                     // Omadrift switched off: the screen shows the usual wallpaper.
@@ -1062,8 +1094,8 @@ Item {
                 textFormat: Text.PlainText
                 text: !root.spanOn ? (root.target === "" ? "Click a screen to set it on its own." : "Click it again for all.")
                   : root.target !== "" ? "On its own it leaves the shared picture. Click it again for all."
-                  : root.spanWaits ? "Spanning is for stills for now: a drifting image drifts on each screen by itself."
                   : root.wall.members.length < 2 ? "No screens share a picture now."
+                  : root.spanEntry === null ? "The soft glow is each screen's own."
                   : "One picture across them. Click a screen to set it on its own."
                 color: root.dim
                 font.family: root.fontFamily
@@ -1199,8 +1231,8 @@ Item {
                 anchors { left: arrangeTitle.right; leftMargin: window.u(12); right: parent.right; baseline: arrangeTitle.baseline }
                 textFormat: Text.PlainText
                 text: root.spanEntry ? "Watch the picture where the screens meet, and move or resize a screen until it lines up."
-                  : root.wall.members.length < 2 ? "No screens share a picture now: show a still on all screens to see it line up."
-                  : "Stills only for now: show a still on all screens to see it line up."
+                  : root.wall.members.length < 2 ? "No screens share a picture now: show one on all screens to see it line up."
+                  : "The soft glow has nothing to line up: show a picture on all screens."
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
@@ -1231,6 +1263,7 @@ Item {
                 width: wallView.bounds ? wallView.bounds.width * wallView.ratio : 0
                 height: wallView.bounds ? wallView.bounds.height * wallView.ratio : 0
                 entry: root.spanEntry
+                region: root.spanRegion
                 load: root.arranging
                 decodeWidth: window.u(1280)
                 decodeHeight: window.u(792)
@@ -1264,6 +1297,7 @@ Item {
                       width: wallView.bounds ? wallView.bounds.width * wallView.ratio : 0
                       height: wallView.bounds ? wallView.bounds.height * wallView.ratio : 0
                       entry: root.spanEntry
+                      region: root.spanRegion
                       load: root.arranging
                       decodeWidth: window.u(1280)
                       decodeHeight: window.u(792)

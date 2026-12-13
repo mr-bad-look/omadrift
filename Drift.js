@@ -782,7 +782,9 @@ var SPAN_UPSCALE = 1.03
 
 // The plan for a drifting image across the wall's members.
 //   image    { info, content, maxZoom }: the .dzi's fields, the part of the
-//            image the view may cover, the finest zoom whose tiles are here
+//            image the view may cover, the finest zoom whose tiles are here;
+//            and { topRate, reliefRate }, the nearest plane's rate and the
+//            relief's where the image has depth layers (else 0)
 //   zoom     the zoom asked for
 //   wall     Drift.wall's answer
 //   screens  [{ name, dpr, width, height }], sizes in logical pixels
@@ -799,7 +801,11 @@ var SPAN_UPSCALE = 1.03
 //                   centreX, centreY, the box's centre from the screen's
 //                   corner, and reach, the farthest the screen gets from it
 //                   (its level's pixels); zoom, screen pixels to one pixel
-//                   of the whole image; span, what frame() takes as p.span.
+//                   of the whole image; span, what frame() takes as p.span;
+//                   margin, the room to keep around it with depth in use
+//                   (spanMargin, at the strongest depth setting); shape,
+//                   which changes when the tiles it keeps in view do (its
+//                   level, or how many of them cover it).
 function spanDrift(image, zoom, wall, screens) {
   var info = image ? image.info : null
   if (!info || !wall || !wall.bounds || !Array.isArray(wall.members)) return null
@@ -840,8 +846,13 @@ function spanDrift(image, zoom, wall, screens) {
     var w = Math.ceil(sc.width * dpr) / scale, h = Math.ceil(sc.height * dpr) / scale
     var cx = (boxW / 2 - offX) * unit, cy = (boxH / 2 - offY) * unit
     var far = Math.max(Math.abs(cx), Math.abs(w - cx)), down = Math.max(Math.abs(cy), Math.abs(h - cy))
+    var reach = Math.sqrt(far * far + down * down)
+    var margin = spanMargin(reach, DEPTH_MOST * (Number(image.topRate) || 0), DEPTH_MOST * (Number(image.reliefRate) || 0))
+    var tile = info.tileSize, across = Math.ceil(w), upright = Math.ceil(h)
     out.screens[name2] = { level: own, unit: unit, scale: scale, offX: offX, offY: offY, width: w, height: h,
-                           centreX: cx, centreY: cy, reach: Math.sqrt(far * far + down * down),
+                           centreX: cx, centreY: cy, reach: reach, margin: margin,
+                           shape: [own, Math.ceil(across / tile), Math.ceil(upright / tile),
+                                   Math.ceil((across + 2 * margin) / tile), Math.ceil((upright + 2 * margin) / tile)].join("."),
                            zoom: scale * Math.pow(2, own - top),
                            // What frame() asks for as p.span, the group's part repeated.
                            span: { area: out.area, boxW: boxW, boxH: boxH, offX: offX, offY: offY, unit: unit } }
@@ -853,27 +864,22 @@ function spanDrift(image, zoom, wall, screens) {
 // bring into view: both grow with the distance from the centre they work
 // about, which for a spanned screen is the box's and may be far off. `reach`
 // is that distance, maxFactor the nearest plane's factor, relief the relief's.
-// Never less than a screen on its own keeps.
+// Never less than a screen on its own keeps. DEPTH_MOST is the strongest
+// depth the picker offers: the plan keeps room for that, so that a change of
+// depth does not change which tiles are in view.
 var MARGIN = 64
+var DEPTH_MOST = 1.5
 function spanMargin(reach, maxFactor, relief) {
   var f = Math.abs(Number(maxFactor) || 0), r = Math.abs(Number(relief) || 0)
   var need = f * DOLLY_AMOUNT * reach + r * (LOOP_PX * 1.3 + (1 + DOLLY_AMOUNT) * reach)
   return Math.max(MARGIN, Math.ceil(need / 16 + 0.5) * 16)
 }
 
-// The part of the image each member looks at when the box sits in the middle
-// of its range, as shares of the image's width and height: what the picker
-// draws for a drifting image not yet shown. plan is spanDrift's.
-function spanRegions(plan, info) {
-  var out = {}
-  if (!plan || !info) return out
-  var size = levelSize(info, plan.level), mid = travelOrigin(plan.area, plan.boxW, plan.boxH)
-  for (var name in plan.screens) {
-    var s = plan.screens[name]
-    out[name] = { x: (mid.x + s.offX) / size.width, y: (mid.y + s.offY) / size.height,
-                  width: s.width / s.unit / size.width, height: s.height / s.unit / size.height }
-  }
-  return out
+// What decides the tiles the spanned screens keep in view: who they are and
+// each one's shape. "" for no plan. A change of it reloads their tiles.
+function spanKey(plan) {
+  if (!plan) return ""
+  return Object.keys(plan.screens).sort().map(function(name) { return name + ":" + plan.screens[name].shape }).join(",")
 }
 
 // The spanned screens' one clock. Each screen redraws on its own display's
@@ -922,7 +928,7 @@ function clockFollow(local, step, now) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { spanDrift: spanDrift, spanMargin: spanMargin, spanRegions: spanRegions, MARGIN: MARGIN, SPAN_UPSCALE: SPAN_UPSCALE,
+  module.exports = { spanDrift: spanDrift, spanMargin: spanMargin, spanKey: spanKey, MARGIN: MARGIN, DEPTH_MOST: DEPTH_MOST, SPAN_UPSCALE: SPAN_UPSCALE,
                      clockAdvance: clockAdvance, clockRead: clockRead, clockFollow: clockFollow,
                       CATEGORIES: CATEGORIES, GROUP_CATEGORY: GROUP_CATEGORY, categoryOf: categoryOf, categoryList: categoryList, inCategory: inCategory, ringOffset: ringOffset,
                      spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,

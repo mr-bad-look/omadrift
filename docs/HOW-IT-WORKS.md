@@ -291,8 +291,10 @@ opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key bind
   question), and the line at the bottom says what the choice under the cursor does.
 
 With more than one screen there are two more switches. **Span screens** (`s`) shows one
-still across the screens that share a choice, and the miniatures then sit as the screens
-do on the wall (see "One picture across several screens" below), each showing its part.
+picture, a still or a drifting image, across the screens that share a choice, and the
+miniatures then sit as the screens do on the wall (see "One picture across several
+screens" below), each showing its part: of a drifting image, the part it has in view
+now.
 **Arrange** (`r`) is there while spanning is on: the cards and the settings go away and
 a small panel in the middle of the screen shows the wall, so the screen's own edges stay
 in view. Drag a screen to move it (it comes to rest against a neighbour's edge or level
@@ -349,13 +351,13 @@ lines up:
 | `image` | `gum31` | the drifting image, by name: its tiles are `~/.local/share/omadrift/<name>.dzi` |
 | `source` | | instead of `image`, the path of a pyramid from `make-tiles` |
 | `photo` | first | which still, by name from `photos/index.json` beside the tiles |
-| `zoom` | `0.5` | 0.5 = half resolution, 1 = full (a smaller patch of sky in finer detail), …; never wider than fills the screen |
+| `zoom` | `0.5` | 0.5 = half resolution, 1 = full (a smaller patch of sky in finer detail), …; never wider than fills the screen. With a drifting image spanned it is the sharpest screen's zoom, and never wider than keeps all the spanned screens on the image |
 | `speed` | `2` | fastest the view moves, in screen pixels per second; 0 holds it still (depth, if on, keeps moving) |
 | `quality` | `balanced` | `full` every frame the display shows; `balanced` 60 a second, the same picture; `efficient` as often as the motion needs, 20 to 60 a second; `light` the same and one layer, whatever `depth` says |
 | `depth` | `1` | how much to exaggerate real perspective: 1 true, 0 flat (the picker offers 1, 1.5, 2.5); flat for an image without layers from `make-layers`. Values above 4, from older versions, count as 1.5 |
 | `blacks` | `0` | deepens the blacks: 0.3 a little, 1 a lot |
 | `monitors` | | per-screen values, by monitor name: any of `show`, `image`, `source`, `photo`, `zoom`, `speed`, `depth`, `blacks`, `quality` |
-| `span` | `false` | one still across the screens that share a choice (those with no `show`, `image`, `source` or `photo` of their own under `monitors`), each showing its part. With fewer than two such screens it changes nothing. Drifting images are not spanned yet |
+| `span` | `false` | one picture, a still or a drifting image, across the screens that share a choice (those with no `show`, `image`, `source` or `photo` of their own under `monitors`), each showing its part. With fewer than two such screens it changes nothing. For a drifting image the shared `zoom`, `speed`, `depth` and `quality` then hold for all of them, whatever `monitors` says; `blacks` stays each screen's own. The soft glow is not spanned |
 | `wall` | | where screens sit on the wall the spanned picture is laid over, by monitor name: `x`, `y` (the top left corner) and `scale` (0.25 to 4). Only screens moved from where they sit by default need an entry; the picker's Arrange writes them |
 | `paused` | `false` | hold everything still (as `omarchy-shell omadrift pause`, but kept across restarts) |
 | `pauseVideoWallpaper` | `true` | pause a video wallpaper (OWE) hidden under the drift while it shows |
@@ -398,6 +400,38 @@ its rectangle on the wall, whether it is part of the span, and the size it was t
 Every screen in the span decodes the still at one size, the box's size in the pixels
 of the finest screen, because the picture is cropped to whole pixels of the decoded
 copy and two different copies would sit a fraction of a pixel apart at the seam.
+
+**A drifting image across them.** The spanned screens share one camera. The box around
+their rectangles travels over the image as a single screen's view does, and each screen
+shows the part of that view under its own rectangle. The zoom is set on the sharpest
+screen, the one with the most pixels to a wall unit: it draws its level of the pyramid
+pixel for pixel, as a screen on its own does, and that settles how much of the image a
+wall unit covers. Every other screen shows the same. It takes the level at or just
+finer than it needs and draws it smaller, between half size and full, blended by the
+graphics card in the one pass that draws the screen. A screen whose share comes to a
+whole level (a scale-1 monitor beside a scale-2 laptop panel, at their default sizes)
+is pixel for pixel too. The zoom never goes wider than keeps the whole box on the
+image, so a wide wall may hold it closer than one screen alone would be.
+
+Everything that moves is worked out once for the box, in the sharpest screen's pixels,
+and converted for each screen: the travel, the camera's loop, each plane's slide. The
+dolly and the relief work about the middle of the box and not each screen's own, so a
+star leaving one screen arrives on the next where it should, at any depth. The screens
+also share one clock, saved beside each screen's own, and where the view is depends on
+the time alone: each screen redraws on its own display's beat and asks where the camera
+is at that moment, so screens that redraw at different rates cannot creep apart. The
+group moves while any of its screens has its desktop in view and eases to a stop when
+all are covered or the drift is paused; a covered screen stops redrawing and takes the
+camera's place the moment it is uncovered.
+
+A screen drawn smaller than its level keeps more of it loaded (up to four times its own
+pixels) and its stars are a little softer than on a screen drawn pixel for pixel. When
+a change would have a screen load other tiles (another level as it is resized in
+Arrange, a screen plugged in or out), the screens keep the picture they had until the
+new tiles are in, as for a change of zoom. With one of two spanned screens unplugged,
+the one left drifts by itself again, from where its own clock had it. `status` reports
+the group under `span.drift` (the sharpest screen, the zoom, the box, the clock) and,
+for each screen, the level it draws and at what scale.
 
 The figures the picker shows beside a choice, the distances behind the depth, and the
 sizes the screens report, are approximations: good enough to choose by, not to quote.

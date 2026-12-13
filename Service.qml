@@ -202,16 +202,51 @@ Item {
     // Every member shows the shared image, so any of them knows it.
     var first = root.sceneNamed(wall.members[0])
     if (!first || !first.info) return null
-    return Drift.spanDrift({ info: first.info, content: first.content, maxZoom: first.maxZoom },
+    return Drift.spanDrift({ info: first.info, content: first.content, maxZoom: first.maxZoom,
+                             topRate: first.topRate, reliefRate: first.reliefRate },
                            Drift.screenPlan(config, "", root.screenNames).zoom, wall, root.spanScreens)
   }
-  readonly property var spanPlan: spanPlanFor(root.config, root.wallNow)
-  // What decides the tiles the spanned screens have in view: who they are and
-  // the level each draws. A change of it reloads them (see take()).
-  function spanKey(config, draft) {
-    var wall = Drift.wall(draft ? Drift.withWall(config, "", draft) : config, root.wallScreens)
-    var plan = root.spanPlanFor(config, wall)
-    return plan ? wall.members.map(function(name) { return name + ":" + (plan.screens[name] ? plan.screens[name].level : "") }).join(",") : ""
+  // The plan as the settings, the arrangement and the screens connected have
+  // it, and the one in use. They part for a moment when a change would have a
+  // screen reload its tiles (another level, more or fewer of them: an
+  // arrangement tried in the picker, a screen plugged in or out): the screens
+  // first keep a copy of what they show, as for a change of settings (take).
+  readonly property var spanWanted: spanPlanFor(root.config, root.wallNow)
+  property var spanPlan: null
+  property bool planWaits: false
+  property bool applying: false
+  onSpanWantedChanged: {
+    // With a change being applied, or waiting for its copies, it goes with that.
+    if (root.applying || root.awaitingCopies > 0) return
+    if (!root.switchedOn || Drift.spanKey(root.spanWanted) === Drift.spanKey(root.spanPlan)) { root.spanPlan = root.spanWanted; return }
+    root.planWaits = true
+    root.holdRequested()
+    if (root.awaitingCopies > 0) { applyTimer.restart(); return }
+    root.applyPending()
+  }
+  // The part of the image the spanned screens show between them now (the box
+  // they fill), as shares of the part the view travels over; null when no
+  // drifting image is spanned or none of them shows it yet. For the picker.
+  function spanLooking() {
+    var plan = root.spanPlan
+    if (!plan) return null
+    for (var name in plan.screens) {
+      var scene = root.sceneNamed(name), at = scene ? scene.lookingAt() : null
+      if (!at || !scene.area) continue
+      // From this screen's own level to the sharpest screen's.
+      var mine = plan.screens[name]
+      var x = (at.x * scene.area.width + scene.area.x) / mine.unit - mine.offX
+      var y = (at.y * scene.area.height + scene.area.y) / mine.unit - mine.offY
+      return { x: (x - plan.area.x) / plan.area.width, y: (y - plan.area.y) / plan.area.height,
+               width: plan.boxW / plan.area.width, height: plan.boxH / plan.area.height }
+    }
+    return null
+  }
+  // What decides the tiles the spanned screens would have in view with these
+  // settings (Drift.spanKey). A change of it reloads them (see take()).
+  function spanKey(config) {
+    var wall = Drift.wall(root.wallDraft ? Drift.withWall(config, "", root.wallDraft) : config, root.wallScreens)
+    return Drift.spanKey(root.spanPlanFor(config, wall))
   }
   // The spanned screens' one clock (Drift.clockAdvance), under its own name
   // among the saved ones. Any of them brings it up to the moment as it
@@ -336,9 +371,6 @@ Item {
   // once the copies are taken, and each copy fades away when the new tiles
   // are in.
   property var pendingConfig: null
-  // An arrangement tried in the picker (tryWall) waits the same way.
-  property var pendingDraft: null
-  property bool draftWaits: false
   property int awaitingCopies: 0
   signal holdRequested()
   signal configApplied()
@@ -346,10 +378,9 @@ Item {
     // A second change while the copies are being taken waits with the first;
     // applied now, the copies would be of the tiles half gone.
     if (root.awaitingCopies > 0) { root.pendingConfig = parsed; return }
-    var draft = root.draftWaits ? root.pendingDraft : root.wallDraft
     var reload = root.switchedOn && parsed.enabled !== false
       && (Drift.reloadKey(parsed, root.screenNames) !== Drift.reloadKey(root.config, root.screenNames)
-          || root.spanKey(parsed, draft) !== root.spanKey(root.config, root.wallDraft))
+          || root.spanKey(parsed) !== Drift.spanKey(root.spanPlan))
     root.pendingConfig = parsed
     if (reload) {
       root.awaitingCopies = 0
@@ -364,33 +395,22 @@ Item {
   function applyPending() {
     applyTimer.stop()
     root.awaitingCopies = 0
-    if (root.pendingConfig === null && !root.draftWaits) return
-    if (root.draftWaits) {
-      root.wallDraft = root.pendingDraft
-      root.pendingDraft = null
-      root.draftWaits = false
-    }
+    if (root.pendingConfig === null && !root.planWaits) return
+    // The settings and the plan they come to, as one change.
+    root.applying = true
     if (root.pendingConfig !== null) {
       root.config = root.pendingConfig
       root.pendingConfig = null
     }
+    root.spanPlan = root.spanWanted
+    root.planWaits = false
+    root.applying = false
     root.configApplied()
   }
   // The picker tries an arrangement (every screen's { x, y, scale }, or null
-  // to stop trying): the screens follow at once. Where that changes the level
-  // a spanned screen draws, its tiles reload, so it goes as a change of
-  // settings does: copies first, then the change.
-  function tryWall(draft) {
-    if (root.awaitingCopies > 0) { root.pendingDraft = draft; root.draftWaits = true; return }
-    var reload = root.switchedOn && root.spanKey(root.config, draft) !== root.spanKey(root.config, root.wallDraft)
-    if (!reload) { root.wallDraft = draft; return }
-    root.pendingDraft = draft
-    root.draftWaits = true
-    root.awaitingCopies = 0
-    root.holdRequested()
-    if (root.awaitingCopies > 0) { applyTimer.restart(); return }
-    root.applyPending()
-  }
+  // to stop trying): the screens follow at once (a drifting image by way of
+  // its plan, see spanWanted).
+  function tryWall(draft) { root.wallDraft = draft }
   // A panel that isn't being drawn (hidden behind a fullscreen window, say)
   // never reports its copy; don't wait for it.
   Timer { id: applyTimer; interval: 200; onTriggered: root.applyPending() }
@@ -606,6 +626,15 @@ Item {
         for (var p of planes) if (p) top = Math.max(top, Math.abs(p.factor))
         return top
       }
+      // The same before the depth setting, for the plan of a span: it settles
+      // the level, so it may not depend on it.
+      readonly property real topRate: {
+        var top = 0, list = depthInfo ? depthInfo.planes : []
+        for (var p of list) if (p && isFinite(p.rate)) top = Math.max(top, Math.abs(Number(p.rate)))
+        return top
+      }
+      readonly property real reliefRate: depthInfo && depthInfo.relief && typeof depthInfo.relief.file === "string"
+        ? Math.min(0.1, depthInfo.relief.rate > 0 ? Number(depthInfo.relief.rate) : 0.012) : 0
       readonly property var wrap: info && level >= 0 ? Drift.wrapTiles(info, level) : ({ cols: 1, rows: 1 })
       readonly property string reliefSource: layered && depthInfo.relief && typeof depthInfo.relief.file === "string"
         ? scene.sourceDir + depthInfo.relief.file : ""
@@ -646,15 +675,17 @@ Item {
       // as it falls in this screen's window, in logical pixels.
       readonly property bool inSpan: root.wallNow.members.indexOf(name) >= 0
       readonly property bool spansStill: inSpan && show === "photo"
-      // A drifting image across them: this screen's part of the plan
-      // (Drift.spanDrift), and the settings that are then the shared ones:
-      // zoom, speed, depth and quality. Blacks stay each screen's own.
+      // A drifting image across them: this screen's part of the plan in use
+      // (Drift.spanDrift, root.spanPlan), and the settings that are then the
+      // shared ones: zoom, speed, depth and quality. Blacks stay each
+      // screen's own. spansDrift says it is to share one; `spanned` follows
+      // a moment later where the screens first keep a copy of what they show.
       readonly property bool spansDrift: inSpan && show === "drift"
       readonly property var spanned: {
-        var plan = spansDrift ? root.spanPlan : null, mine = plan ? plan.screens[name] : null
+        var plan = show === "drift" ? root.spanPlan : null, mine = plan ? plan.screens[name] : null
         return mine ? Object.assign({ lead: plan.zoom, minZoom: plan.minZoom }, mine) : null
       }
-      readonly property var motion: spansDrift ? root.sharedPlan : plan
+      readonly property var motion: spanned ? root.sharedPlan : plan
       // Set by this screen's drift window: it has its desktop in view and
       // something to move, so the spanned screens' clock runs.
       property bool driftWouldMove: false
@@ -712,12 +743,13 @@ Item {
       }
 
       // The part of its image a drifting screen is looking at now, as shares of
-      // the image's width and height; null when it isn't drifting.
+      // the part the view travels over (which is what the picker's pictures
+      // of an image show); null when it isn't drifting.
       function lookingAt() {
         var panel = driftPanels.instances.length > 0 ? driftPanels.instances[0] : null
-        if (!panel || !levelSize) return null
-        return { x: panel.now.view.x / levelSize.width, y: panel.now.view.y / levelSize.height,
-                 width: panel.viewW / levelSize.width, height: panel.viewH / levelSize.height }
+        if (!panel || !area || !(area.width > 0)) return null
+        return { x: (panel.now.view.x - area.x) / area.width, y: (panel.now.view.y - area.y) / area.height,
+                 width: panel.viewW / area.width, height: panel.viewH / area.height }
       }
 
       // What this screen is doing, for `omarchy-shell omadrift status`.
@@ -750,7 +782,7 @@ Item {
         id: driftPanels
         // (A screen sharing the image with others waits for the plan they share.)
         model: (scene.wantsDrift || scene.driftStays) && scene.info && root.clocksLoaded && root.ruleSet && root.present
-          && (!scene.spansDrift || scene.spanned !== null) ? [scene.modelData] : []
+          && (!scene.spansDrift || scene.spanned !== null || scene.driftShown) ? [scene.modelData] : []
 
         PanelWindow {
           id: panel
@@ -943,7 +975,7 @@ Item {
           // Room around the screen for what the relief and dolly bring into
           // view; more where the point they work about is far off (a span).
           readonly property int margin: !scene.layered ? 0
-            : spanned ? Drift.spanMargin(spanned.reach, scene.maxFactor, scene.reliefAmount) : Drift.MARGIN
+            : spanned ? Math.max(spanned.margin, Drift.spanMargin(spanned.reach, scene.maxFactor, scene.reliefAmount)) : Drift.MARGIN
 
           // Everything that moves from one redraw to the next (the view, the
           // camera's small loop and slow dolly, where each layer's texture sits)
@@ -1039,7 +1071,7 @@ Item {
               // logged), as long as the image itself is there.
               if (decoded && baseGrid.anyReady()) shown = true
             }
-            if (holding && root.pendingConfig === null && !root.draftWaits && !holdFade.running && settled()) holdFade.start()
+            if (holding && root.pendingConfig === null && !root.planWaits && !holdFade.running && settled()) holdFade.start()
           }
 
           // The picture as it was just before a change that reloads the tiles,
@@ -1443,7 +1475,8 @@ Item {
       onPathChanged: {
         layer.indexRead = ""
         // After the file's own reading, which is also put off until later.
-        Qt.callLater(function() { Qt.callLater(function() { layer.indexRead = indexFile.path }) })
+        // (By then the plane may be gone with its screen.)
+        Qt.callLater(function() { Qt.callLater(function() { if (indexFile && layer) layer.indexRead = indexFile.path }) })
       }
       Component.onCompleted: layer.indexRead = path
     }

@@ -825,14 +825,22 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.strictEqual(D.spanMargin(900, 1, 0.012), 64)
   assert.ok(D.spanMargin(4000, 10.8, 0.03) >= 10.8 * 0.002 * 4000 + 0.03 * 4000)
 
-  // What the picker draws before a drifting image is shown: each screen's
-  // share of the box, the box in the middle of the content.
+  // The room each screen keeps is for the strongest depth, whatever is set,
+  // and the key changes exactly when a screen's level or its count of tiles does.
   {
-    const plan = planFor({}, 0.5), regions = D.spanRegions(plan, info)
-    close(regions.a.x + regions.a.width, regions.b.x, "side by side", 1e-9)
-    close(regions.a.width, 2880 / 22840, "the laptop's share", 1e-9)
-    close(regions.b.width, 3840 / 22840, "the desk screen's share", 1e-9)
-    close(regions.a.x + (regions.a.width + regions.b.width) / 2, (32 + 22776 / 2) / 22840, "centred on the content", 1e-6)
+    const deep = Object.assign({}, image, { topRate: 3.632, reliefRate: 0.012 })
+    const planOf = config => D.spanDrift(deep, 0.5, D.wall(Object.assign({ span: true }, config), flat), screens)
+    const plan = planOf({})
+    assert.strictEqual(plan.screens.a.margin, D.spanMargin(plan.screens.a.reach, 1.5 * 3.632, 1.5 * 0.012))
+    assert.strictEqual(plan.screens.a.margin, 112)
+    assert.strictEqual(planFor({}, 0.5).screens.a.margin, 64, "no depth layers: as a screen alone")
+    assert.strictEqual(plan.screens.a.shape, "15.6.4.7.5")
+    assert.strictEqual(D.spanKey(plan), "a:15.6.4.7.5,b:14.4.3.4.3")
+    assert.strictEqual(D.spanKey(null), "")
+    // Moved a little, nothing reloads; resized past a tile's worth, it does.
+    assert.strictEqual(D.spanKey(planOf({ wall: { b: { x: 1444, y: 3 } } })), D.spanKey(plan))
+    assert.notStrictEqual(D.spanKey(planOf({ wall: { b: { scale: 0.8 } } })), D.spanKey(plan))
+    assert.strictEqual(D.spanKey(planOf({ wall: { b: { scale: 0.9 } } })), D.spanKey(planOf({ wall: { b: { scale: 0.901 } } })))
   }
 
   // The shared clock: where the view is depends on the time alone, however
