@@ -9,7 +9,8 @@ import qs.Ui
 import "Drift.js" as Drift
 
 // Omadrift's picker, laid out like Omarchy's own for themes and backgrounds:
-// a row of slanted pictures to page through, shown straight over the desktop.
+// a row of slanted pictures to page through, shown straight over the desktop,
+// with a ribbon of categories above it that says which pictures the row holds.
 // Under it, every connected screen in miniature, showing what it would look
 // like with the picture in the middle, and the drift's settings.
 //
@@ -43,7 +44,7 @@ Item {
     target = ""
     zone = 0
     arranging = false
-    selectShown()
+    selectShown(true)
     opened = true
   }
   function close() { opened = false }
@@ -81,13 +82,13 @@ Item {
   // been paged to already: that one stays, ready to be shown there.
   function pickScreen(name) {
     target = target === name || screenNames.length < 2 ? "" : name
-    if (!browsing) selectShown()
+    followTarget()
   }
   function nextScreen(step) {
     if (screenNames.length < 2) return
     var all = [""].concat(screenNames)
     target = all[(all.indexOf(target) + step + all.length) % all.length]
-    if (!browsing) selectShown()
+    followTarget()
   }
 
   // ---------- One picture across the screens ----------
@@ -135,8 +136,7 @@ Item {
   readonly property var spanEntry: {
     for (var s of scenes) {
       if (wall.members.indexOf(s.name) < 0) continue
-      var i = s.show === "photo" ? indexOfKey(keyOf(s)) : -1
-      return i >= 0 ? entries[i] : null
+      return s.show === "photo" ? entryOfKey(keyOf(s)) : null
     }
     return null
   }
@@ -231,28 +231,42 @@ Item {
 
   readonly property string usualWallpaper: Quickshell.env("HOME") + "/.local/state/omarchy/current/background"
   readonly property var groupNames: ({ roman: "Roman Space Telescope", hubble: "Hubble Space Telescope",
-                                       webb: "Webb Space Telescope", classic: "Spaceflight", aerospace: "Flight" })
-  readonly property var entries: {
+                                       webb: "Webb Space Telescope", classic: "Spaceflight", aerospace: "Aerospace" })
+  // Every picture there is, each with the category it belongs to.
+  readonly property var allEntries: {
     var out = []
     if (!service) return out
     for (var image of service.images) {
-      out.push({ key: "drift:" + image.name, kind: "drift", name: image.name, title: image.title,
+      out.push({ key: "drift:" + image.name, kind: "drift", category: Drift.categoryOf("drift"), name: image.name, title: image.title,
                  line: "Drifts" + (image.layers ? ", with depth" : "") + (image.telescope ? " · " + image.telescope : ""),
                  credit: image.credit, thumb: image.thumbPath, here: image.here, zoom: image.zoom, download: image.download,
                  content: image.content })
     }
     for (var photo of service.photos) {
-      out.push({ key: "photo:" + photo.name, kind: "photo", name: photo.name, title: photo.title,
+      out.push({ key: "photo:" + photo.name, kind: "photo", category: Drift.categoryOf("photo", photo.group, photo.category),
+                 name: photo.name, title: photo.title,
                  line: "Still" + (groupNames[photo.group] ? " · " + groupNames[photo.group] : ""),
                  credit: photo.credit, thumb: service.share + "photos/" + (photo.thumb || photo.file), here: true,
                  whole: photo.fit === "whole" })
     }
-    out.push({ key: "glow", kind: "glow", name: "", title: "Soft glow", line: "A dim, soft wash of the drift image's colours",
-               credit: "", thumb: "", here: true })
-    out.push({ key: "wallpaper", kind: "wallpaper", name: "", title: "Usual wallpaper", line: "Leave the screen to Omarchy's own background",
-               credit: "", thumb: usualWallpaper, here: true })
+    out.push({ key: "glow", kind: "glow", category: Drift.categoryOf("glow"), name: "", title: "Soft glow",
+               line: "A dim, soft wash of the drift image's colours", credit: "", thumb: "", here: true })
+    out.push({ key: "wallpaper", kind: "wallpaper", category: Drift.categoryOf("wallpaper"), name: "", title: "Usual wallpaper",
+               line: "Leave the screen to Omarchy's own background", credit: "", thumb: usualWallpaper, here: true })
     return out
   }
+  // The ribbon above the row: the categories that hold a picture, "All"
+  // first (Drift.categoryList), and the one whose pictures the row shows.
+  readonly property var categories: Drift.categoryList(allEntries)
+  property string category: "all"
+  function hasCategory(key) {
+    for (var c of categories) if (c.key === key) return true
+    return false
+  }
+  onCategoriesChanged: if (!hasCategory(category)) category = "all"
+  // The pictures in the row: those of the category.
+  readonly property var entries: Drift.inCategory(allEntries, category)
+  onEntriesChanged: if (at >= entries.length) at = Math.max(0, entries.length - 1)
   property int at: 0
   // Paged through since the picker opened, a screen was picked or a picture
   // was shown: only then do the miniatures show the picture in the middle.
@@ -264,34 +278,69 @@ Item {
     if (scene.show === "photo") return scene.photo ? "photo:" + scene.photo.name : ""
     return scene.show
   }
+  // Where a picture sits in the row; -1 when the category leaves it out.
   function indexOfKey(key) {
     for (var i = 0; i < entries.length; i++) if (entries[i].key === key) return i
     return -1
   }
-  // Put what the target shows now in the middle.
-  function selectShown() {
+  function entryOfKey(key) {
+    for (var e of allEntries) if (e.key === key) return e
+    return null
+  }
+  // Put what the target shows now in the middle. The row keeps its category
+  // while that picture is in it; opening, or when it is not, the row turns to
+  // the picture's own category.
+  function selectShown(opening) {
     var scene = targetScenes.length > 0 ? targetScenes[0] : null
-    var i = scene ? indexOfKey(keyOf(scene)) : -1
+    var shown = scene ? entryOfKey(keyOf(scene)) : null
+    if (shown && (opening || indexOfKey(shown.key) < 0)) category = hasCategory(shown.category) ? shown.category : "all"
+    var i = shown ? indexOfKey(shown.key) : -1
     if (i >= 0) at = i
     browsing = false
+    landed = false
+  }
+  // After the target has changed: what it shows goes in the middle, unless a
+  // picture has been paged to. A category's first picture, put there by the
+  // change of category, gives way only if the category has what is shown.
+  function followTarget() {
+    if (!browsing) { selectShown(); return }
+    if (!landed) return
+    var scene = targetScenes.length > 0 ? targetScenes[0] : null
+    var i = scene ? indexOfKey(keyOf(scene)) : -1
+    if (i >= 0) { at = i; browsing = false; landed = false }
+  }
+  // Another category's pictures in the row. A picture paged to stays in the
+  // middle if the category has it; else the one the target shows; else the
+  // category's first, which waits for Enter as a picture paged to does but
+  // gives way at the next change of category (`landed`).
+  property bool landed: false
+  function pickCategory(key) {
+    if (key === category || !hasCategory(key)) return
+    var paged = browsing && !landed && entry ? entry.key : ""
+    category = key
+    var scene = targetScenes.length > 0 ? targetScenes[0] : null
+    var kept = paged !== "" ? indexOfKey(paged) : -1
+    var shown = scene ? indexOfKey(keyOf(scene)) : -1
+    if (kept >= 0) at = kept
+    else if (shown >= 0) { at = shown; browsing = false; landed = false }
+    else { at = 0; browsing = entries.length > 0; landed = true }
+  }
+  // The next category along the ribbon; round to the other end with `round`.
+  function stepCategory(by, round) {
+    var i = 0, n = categories.length
+    for (var c = 0; c < n; c++) if (categories[c].key === category) i = c
+    var next = round ? (i + by + n) % n : Math.max(0, Math.min(n - 1, i + by))
+    if (n > 0) pickCategory(categories[next].key)
+  }
+  // To a picture of the row, as one paged to.
+  function pageTo(index) {
+    if (entries.length === 0) return
+    at = Math.max(0, Math.min(index, entries.length - 1))
+    browsing = true
+    landed = false
   }
   function step(by) {
-    if (entries.length === 0) return
-    at = (at + by + entries.length) % entries.length
-    browsing = true
-  }
-  // To the first picture of the next or the previous group (a change of kind
-  // or of the line under the title).
-  function stepGroup(by) {
-    if (entries.length === 0) return
-    var here = entries[at].line, i = at
-    for (var n = 0; n < entries.length; n++) {
-      i = (i + by + entries.length) % entries.length
-      if (entries[i].line !== here) break
-    }
-    if (by < 0) { var line = entries[i].line; while (i > 0 && entries[i - 1].line === line) i-- }
-    at = i
-    browsing = true
+    if (entries.length > 0) pageTo((at + by + entries.length) % entries.length)
   }
   // Whether every screen the choice is for shows this picture already.
   readonly property bool shownAlready: {
@@ -312,6 +361,7 @@ Item {
     else patch.show = e.kind
     settings.change(target, patch, screenNames)
     browsing = false
+    landed = false
   }
 
   // ---------- Settings ----------
@@ -409,6 +459,7 @@ Item {
   }
   // What a choice comes to, in figures, for the line under the settings.
   function figure(row, option) {
+    if (row.key === "category") return ""
     if (row.key === "switches") {
       if (option.value !== "span" && option.value !== "arrange") return ""
       // Said plainly: a drifting image is not spanned yet.
@@ -434,9 +485,10 @@ Item {
 
   // ---------- Keyboard ----------
   //
-  // Zone 0 is the row of pictures; zones 1 to 6 are the settings rows (row
-  // index + 1). Left and right page through pictures or walk a row's choices,
-  // up and down move between the pictures and the rows.
+  // Zone 0 is the row of pictures; zone -1 the ribbon of categories above
+  // it; zones 1 to 6 are the settings rows (row index + 1). Left and right
+  // page through pictures, change the category (at once) or walk a row's
+  // choices; up and down move between the ribbon, the pictures and the rows.
   property int zone: 0
   property int chip: 0
   readonly property var cursorRow: zone > 0 ? rows[zone - 1] : null
@@ -447,9 +499,15 @@ Item {
     chip = Math.max(0, Math.min(current >= 0 ? current : chip, rows[index].options.length - 1))
   }
   function move(dx, dy) {
+    if (zone === -1) {
+      if (dx !== 0) stepCategory(dx, false)
+      else if (dy > 0) zone = 0
+      return
+    }
     if (zone === 0) {
       if (dx !== 0) step(dx)
       else if (dy > 0) enterRow(columns[0][0])
+      else if (categories.length > 1) zone = -1
       return
     }
     var column = columns[0].indexOf(zone - 1) >= 0 ? 0 : 1, place = columns[column].indexOf(zone - 1)
@@ -465,7 +523,8 @@ Item {
     }
   }
   function activate() {
-    if (zone === 0) show(entry)
+    if (zone === -1) zone = 0
+    else if (zone === 0) show(entry)
     else choose(cursorRow, cursorOption)
   }
   // While arranging: Tab or a digit picks a screen, the arrows move it, plus
@@ -502,17 +561,24 @@ Item {
     else if (k === Qt.Key_Right || (plain && text === "l")) move(1, 0)
     else if (event.key === Qt.Key_Up || (plain && text === "k")) move(0, -1)
     else if (event.key === Qt.Key_Down || (plain && text === "j")) move(0, 1)
-    else if (event.key === Qt.Key_PageDown) { zone = 0; stepGroup(1) }
-    else if (event.key === Qt.Key_PageUp) { zone = 0; stepGroup(-1) }
-    else if (event.key === Qt.Key_Home) { zone = 0; at = 0; browsing = true }
-    else if (event.key === Qt.Key_End) { zone = 0; at = Math.max(0, entries.length - 1); browsing = true }
+    else if (event.key === Qt.Key_PageDown) stepCategory(1, true)
+    else if (event.key === Qt.Key_PageUp) stepCategory(-1, true)
+    else if (event.key === Qt.Key_Home) { zone = 0; pageTo(0) }
+    else if (event.key === Qt.Key_End) { zone = 0; pageTo(entries.length - 1) }
     else if (plain && text === "o") settings.toggle()
     else if (plain && text === "w") settings.set({ behindWindows: !settings.behindWindows })
     else if (plain && text === "s" && screenNames.length > 1) toggleSpan()
     else if (plain && text === "r" && screenNames.length > 1 && spanOn) startArrange()
-    else if (plain && text === "a") { target = ""; if (!browsing) selectShown() }
+    else if (plain && text === "a") { target = ""; followTarget() }
     else if (plain && /^[1-9]$/.test(text) && Number(text) <= screenNames.length) pickScreen(screenNames[Number(text) - 1])
     else event.accepted = false
+  }
+
+  // What a category holds, in words, for the line under the settings.
+  function categoryTip(c) { return c.about + ": " + c.count + (c.count === 1 ? " picture." : " pictures.") }
+  readonly property var categoryNow: {
+    for (var c of categories) if (c.key === category) return c
+    return null
   }
 
   // What the line under the settings says: the choice under the cursor or the
@@ -524,7 +590,9 @@ Item {
       var extra = figure(at.row, at.option)
       return at.option.tip + (extra ? " " + extra : "")
     }
-    return "←→ pictures · Enter show" + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · o on/off"
+    if (zone === -1 && categoryNow) return categoryTip(categoryNow) + " ←→ category · ↓ pictures"
+    return "←→ pictures" + (categories.length > 1 ? " · ↑ PgUp PgDn category" : "") + " · Enter show"
+      + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · o on/off"
       + (screenNames.length > 1 ? " · s span" + (spanOn ? " · r arrange" : "") : "") + " · Esc close"
   }
 
@@ -623,6 +691,52 @@ Item {
         width: parent.width
         spacing: window.u(12)
 
+        // ---------- The categories ----------
+        // A ribbon on a plate of its own, as the caption is: which pictures
+        // the row below holds.
+        Rectangle {
+          id: ribbon
+          visible: !root.arranging && root.categories.length > 1
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: ribbonRow.width + 2 * window.u(6)
+          height: ribbonRow.height + 2 * window.u(4)
+          color: Util.alpha(Commons.Color.popups.background, 0.82)
+          radius: Style.cornerRadius
+
+          MouseArea { anchors.fill: parent }
+
+          Row {
+            id: ribbonRow
+            anchors.centerIn: parent
+            spacing: window.u(4)
+
+            Repeater {
+              model: root.categories
+
+              Button {
+                id: tab
+                required property var modelData
+                readonly property var tip: ({ row: { key: "category" }, option: { tip: root.categoryTip(modelData) } })
+                text: modelData.label
+                selected: root.category === modelData.key
+                hasCursor: root.zone === -1 && selected
+                foreground: root.foreground
+                fontFamily: root.fontFamily
+                fontSize: Style.font.bodySmall
+                horizontalPadding: Style.spacing.md
+                onClicked: {
+                  if (root.zone > 0) root.zone = 0
+                  root.pickCategory(modelData.key)
+                }
+                onHovered: function(inside) {
+                  if (inside) root.hovered = tab.tip
+                  else if (root.hovered === tab.tip) root.hovered = null
+                }
+              }
+            }
+          }
+        }
+
         // ---------- The row of pictures ----------
         Item {
           id: carousel
@@ -640,14 +754,10 @@ Item {
               id: card
               required property int index
               readonly property var item: root.entries[index]
-              // How far from the middle, going round: the row has no ends
-              // when there are pictures enough to fill both sides.
-              readonly property int offset: {
-                var n = root.entries.length, d = index - root.at
-                if (n <= 2 * carousel.reach + 1) return d
-                var half = Math.floor(n / 2)
-                return ((d + half) % n + n) % n - half
-              }
+              // How far from the middle, going round: the row has no ends,
+              // and as many pictures sit to the left as to the right however
+              // few a category has.
+              readonly property int offset: Drift.ringOffset(index - root.at, root.entries.length)
               readonly property bool selected: offset === 0
               readonly property bool near: Math.abs(offset) <= carousel.reach
               visible: near
@@ -743,7 +853,7 @@ Item {
                 onClicked: {
                   root.zone = 0
                   if (card.selected) root.show(card.item)
-                  else { root.at = card.index; root.browsing = true }
+                  else root.pageTo(card.index)
                 }
               }
             }
@@ -857,7 +967,7 @@ Item {
                   // screen is one the choice is for, else what it shows now.
                   readonly property string shownKey: root.keyOf(scene)
                   readonly property var pending: root.browsing && included && root.entry && root.entry.here && root.entry.key !== shownKey ? root.entry : null
-                  readonly property var showing: pending || root.entries[Math.max(0, root.indexOfKey(shownKey))] || null
+                  readonly property var showing: pending || root.entryOfKey(shownKey) || root.allEntries[0] || null
                   readonly property var place: root.deskRect(scene)
                   // One of the screens sharing a still: it shows its part of
                   // the picture laid over the box around all of them.
