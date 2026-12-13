@@ -178,7 +178,8 @@ Item {
     service.wallDraft = next
   }
   function saveTrial() {
-    if (trial) settings.write(Drift.withWall(settings.fresh(), "", trial))
+    // Only the screens moved from where they sit by default are written down.
+    if (trial) settings.write(Drift.withWall(settings.fresh(), "", Drift.wallAdjusted(trial, service.wallDefaults())))
     frameView(false)
   }
   function nudge(dx, dy) {
@@ -200,7 +201,7 @@ Item {
     saveSoon.stop()
     trial = service.wallDefaults()
     service.wallDraft = trial
-    settings.write(Drift.withWall(settings.fresh(), "", null))
+    settings.write(Drift.withWall(settings.fresh(), "", Drift.wallAdjusted(trial, trial)))
     frameView(true)
   }
   function nextMoving(step) {

@@ -541,6 +541,17 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
     assert.deepStrictEqual(D.withWall({ span: true }, "DP-1", { x: "left" }), { span: true })
   }
 
+  // Saved, only the screens moved from where they sit by default keep an entry.
+  {
+    const usual = D.wallDefaults([{ name: "DP-1", x: 0, y: 0, width: 1440, height: 960 }, { name: "DP-2", x: 1440, y: 0, width: 1920, height: 1080 }])
+    const tried = { "DP-1": { x: 0, y: 0, scale: 1 }, "DP-2": { x: 1500, y: -40, scale: 0.9 } }
+    assert.deepStrictEqual(D.wallAdjusted(tried, usual), { "DP-1": null, "DP-2": { x: 1500, y: -40, scale: 0.9 } })
+    const saved = D.withWall({ span: true, wall: { "DP-1": { x: 5, y: 5, scale: 1 }, "DP-9": { x: 9, y: 9, scale: 1 } } }, "", D.wallAdjusted(tried, usual))
+    assert.deepStrictEqual(saved.wall, { "DP-9": { x: 9, y: 9, scale: 1 }, "DP-2": { x: 1500, y: -40, scale: 0.9 } }, "a screen not here now keeps its entry")
+    assert.deepStrictEqual(D.withWall({ span: true, wall: { "DP-2": { x: 1, y: 1, scale: 1 } } }, "", D.wallAdjusted(usual, usual)), { span: true }, "all as usual: no wall kept")
+    assert.deepStrictEqual(D.wallAdjusted({ "DP-3": { x: 1, y: 2, scale: 1 } }, usual), { "DP-3": { x: 1, y: 2, scale: 1 } }, "a screen with no usual place keeps what it was given")
+  }
+
   // A resize keeps the centre; a drag comes to rest against a neighbour.
   {
     const r = { x: 100, y: 50, width: 1000, height: 500, scale: 1 }

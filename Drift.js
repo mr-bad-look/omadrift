@@ -634,6 +634,19 @@ function withWall(config, name, patch) {
   return out
 }
 
+// An arrangement as it is saved: a screen left where it sits by default needs
+// no entry, so it gets null (which withWall takes as "remove"), and the rest
+// keep theirs. layout and defaults are { name: { x, y, scale } }.
+function wallAdjusted(layout, defaults) {
+  var out = {}, given = record(layout), usual = record(defaults)
+  for (var name in given) {
+    var a = record(given[name]), d = usual[name]
+    var same = !!d && wallPlace(a.x) === wallPlace(d.x) && wallPlace(a.y) === wallPlace(d.y) && wallScale(a.scale) === wallScale(d.scale)
+    out[name] = same ? null : { x: a.x, y: a.y, scale: a.scale }
+  }
+  return out
+}
+
 // A screen's rectangle at another scale, its centre where it was: { x, y, scale }.
 function wallResized(rect, scale) {
   var next = wallScale(scale)
@@ -678,7 +691,7 @@ function spanPicture(bounds, rect, pw, ph, whole) { return wallToScreen(rect, wa
 function spanBox(bounds, rect) { return wallToScreen(rect, bounds) }
 
 if (typeof module !== "undefined") {
-  module.exports = { spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
+  module.exports = { spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
                      imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
                      driftScreens: driftScreens, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
