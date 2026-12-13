@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Ui
 
@@ -17,9 +18,12 @@ BarWidget {
 
   DriftState { id: driftState }
 
+  // Opens the picker on the screen this button is on.
   function picker(action) {
     var shell = root.bar ? root.bar.shell : null
-    if (shell && typeof shell[action] === "function") shell[action](root.moduleName, "{}")
+    var window = root.QsWindow.window
+    var payload = JSON.stringify({ screen: window && window.screen ? window.screen.name : "" })
+    if (shell && typeof shell[action] === "function") shell[action](root.moduleName, payload)
   }
 
   WidgetButton {

@@ -26,7 +26,14 @@ Item {
   property var service: null
 
   property bool opened: false
+  // Opens on the screen the payload names (the bar button's own), else where
+  // the compositor puts it: the focused one.
   function open(payload) {
+    var wanted = ""
+    try { wanted = String((JSON.parse(payload || "{}") || {}).screen || "") } catch (e) {}
+    var on = null
+    for (var candidate of Quickshell.screens) if (candidate.name === wanted) on = candidate
+    window.screen = on
     if (service) service.lookForImages()
     target = ""
     zone = 0
