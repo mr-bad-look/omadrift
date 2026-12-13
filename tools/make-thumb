@@ -2,8 +2,9 @@
 # Make the small picture of a drift image that the picker shows:
 #   tools/make-thumb <name>
 # Reads the image's tiles in ~/.local/share/omadrift (tools/make-tiles) and
-# writes images/<name>.jpg, 1024 pixels wide: the part of the image the view
-# travels over, without the empty borders.
+# writes images/<name>.jpg, 2048 pixels wide: the part of the image the view
+# travels over, without the empty borders. (That wide because the picker's
+# miniature screens show a small part of it, enlarged.)
 set -euo pipefail
 
 name=${1:?usage: make-thumb <name>}
@@ -16,7 +17,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$here/images"
 
-# The level at least 2048 pixels wide, its tiles in rows, and the content
+# The level at least 4096 pixels wide, its tiles in rows, and the content
 # rectangle scaled to it.
 read -r level cols rows x y w h < <(python3 -I - "$share/$name.dzi" "$share/$name.drift.json" <<'PY'
 import json, math, os, re, sys
@@ -25,7 +26,7 @@ width, height = (int(re.search(r'%s="(\d+)"' % k, t).group(1)) for k in ("Width"
 tile = int(re.search(r'TileSize="(\d+)"', t).group(1))
 top = math.ceil(math.log2(max(width, height)))
 level = top
-while level > 0 and math.ceil(width / 2 ** (top - level + 1)) >= 2048: level -= 1
+while level > 0 and math.ceil(width / 2 ** (top - level + 1)) >= 4096: level -= 1
 shift = 2 ** (top - level)
 lw, lh = math.ceil(width / shift), math.ceil(height / shift)
 c = {"x": 0, "y": 0, "width": width, "height": height}
@@ -40,5 +41,5 @@ tiles=()
 for ((r = 0; r < rows; r++)); do for ((c = 0; c < cols; c++)); do tiles+=("$share/${name}_files/$level/${c}_$r.jpg"); done; done
 vips arrayjoin "${tiles[*]}" "$work/level.v" --across "$cols" 2>/dev/null
 vips crop "$work/level.v" "$work/content.v" "$x" "$y" "$w" "$h" 2>/dev/null
-vips thumbnail "$work/content.v" "$here/images/$name.jpg[Q=86,strip,optimize_coding]" 1024 --height 100000 --size down 2>/dev/null
+vips thumbnail "$work/content.v" "$here/images/$name.jpg[Q=82,strip,optimize_coding]" 2048 --height 100000 --size down 2>/dev/null
 echo "$here/images/$name.jpg: $(vipsheader "$here/images/$name.jpg" 2>/dev/null | sed 's/^[^:]*: //; s/ uchar.*//'), $(du -h "$here/images/$name.jpg" | cut -f1)"

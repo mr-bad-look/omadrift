@@ -332,14 +332,6 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.deepStrictEqual(D.driftScreens(["DP-1"], ["eDP-1"]), ["eDP-1"], "none of the named ones connected: all drift")
   assert.deepStrictEqual(D.driftScreens("DP-1", three), three, "anything but a list counts as all")
   assert.deepStrictEqual(D.driftScreens(["DP-1"], []), [])
-
-  assert.deepStrictEqual(D.toggleScreen([], three, "DP-1"), ["eDP-1", "DP-2"], "switch one off")
-  assert.deepStrictEqual(D.toggleScreen(["eDP-1", "DP-2"], three, "DP-1"), [], "all on again: the list empties, so new screens join")
-  assert.deepStrictEqual(D.toggleScreen(["DP-1"], three, "DP-1"), null, "the last one can't be switched off")
-  assert.deepStrictEqual(D.toggleScreen(["DP-1"], three, "HDMI-9"), null, "a screen that isn't there")
-  assert.deepStrictEqual(D.toggleScreen(["DP-1", "DP-2"], ["eDP-1"], "eDP-1"), null, "undocked, the only screen keeps drifting")
-  assert.deepStrictEqual(D.toggleScreen(["DP-7", "eDP-1"], ["eDP-1", "DP-1"], "DP-1"), ["DP-7", "eDP-1", "DP-1"],
-    "a named screen that is away keeps its place")
 }
 
 // The list of still pictures.

@@ -320,22 +320,6 @@ function driftScreens(wanted, connected) {
   return here.length > 0 ? here : connected.slice()
 }
 
-// The settings' list of screens after `name` is switched on or off: [] when
-// every connected screen drifts (so a screen plugged in later joins them),
-// null when that would leave none drifting, which is refused. Screens named
-// in the settings but not connected now keep their place in the list.
-function toggleScreen(wanted, connected, name) {
-  if (connected.indexOf(name) < 0) return null
-  var now = driftScreens(wanted, connected)
-  var on = now.indexOf(name) < 0
-  var next = connected.filter(function(n) { return n === name ? on : now.indexOf(n) >= 0 })
-  if (next.length === 0) return null
-  var away = (Array.isArray(wanted) ? wanted : []).filter(function(n) {
-    return typeof n === "string" && connected.indexOf(n) < 0 })
-  if (next.length === connected.length && away.length === 0) return []
-  return away.concat(next)
-}
-
 // The still pictures listed in photos/index.json: only entries with a plain
 // name and file name are kept, and their text is cut to a sensible length.
 // `group` says where a picture comes from, for the picker's headings; `thumb`
@@ -489,7 +473,7 @@ function mixed(config, connected, key) {
 
 if (typeof module !== "undefined") {
   module.exports = { imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
-                     driftScreens: driftScreens, toggleScreen: toggleScreen, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
+                     driftScreens: driftScreens, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
                      frame: frame, frameTime: frameTime, redrawRate: redrawRate, frameSkip: frameSkip, pacingBin: pacingBin, STEP_PX: STEP_PX, MIN_FPS: MIN_FPS, ease: ease, rampToward: rampToward, EASE_SECONDS: EASE_SECONDS, dolly: dolly, DOLLY_PERIOD: DOLLY_PERIOD, DOLLY_AMOUNT: DOLLY_AMOUNT, LOOP_PX: LOOP_PX, fastest: fastest,
                      travelOrigin: travelOrigin, planeView: planeView, wrapTiles: wrapTiles, wrapIndex: wrapIndex, WRAP_LEVELS: WRAP_LEVELS,

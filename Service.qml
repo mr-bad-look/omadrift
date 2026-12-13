@@ -97,7 +97,17 @@ Item {
       required property var modelData
       readonly property WatchedFile dzi: WatchedFile { path: root.share + modelData.name + ".dzi" }
       readonly property WatchedFile depth: WatchedFile { path: root.share + modelData.name + "-depth.json" }
-      readonly property bool here: Drift.parseDzi(dzi.text) !== null
+      readonly property WatchedFile sidecar: WatchedFile { path: root.share + modelData.name + ".drift.json" }
+      readonly property var size: Drift.parseDzi(dzi.text)
+      readonly property bool here: size !== null
+      // The part of the image the view travels over, in its own pixels.
+      readonly property var content: {
+        try {
+          var c = JSON.parse(sidecar.text || "{}").content
+          if (c && c.width > 0 && c.height > 0) return { width: Number(c.width), height: Number(c.height) }
+        } catch (e) {}
+        return size ? { width: size.width, height: size.height } : null
+      }
       readonly property bool layers: here && depth.text.trim() !== ""
     }
     onObjectAdded: root.imagesChecked++
@@ -111,6 +121,7 @@ Item {
       var entry = Object.assign({}, f.modelData)
       entry.here = f.here
       entry.layers = f.layers
+      entry.content = f.content
       entry.thumbPath = entry.thumb !== "" ? root.pluginDir + "images/" + entry.thumb : ""
       out.push(entry)
     }
@@ -120,7 +131,7 @@ Item {
   function lookForImages() {
     for (var i = 0; i < imageFiles.count; i++) {
       var f = imageFiles.objectAt(i)
-      if (f && !f.here) { f.dzi.reread(); f.depth.reread() }
+      if (f && !f.here) { f.dzi.reread(); f.depth.reread(); f.sidecar.reread() }
     }
     if (root.photos.length === 0) photosFile.reread()
   }
