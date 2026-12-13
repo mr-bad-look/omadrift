@@ -334,6 +334,7 @@ function photoList(index) {
                thumb: typeof p.thumb === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/.test(p.thumb) ? p.thumb : "",
                group: typeof p.group === "string" && PLAIN_NAME.test(p.group) ? p.group : "",
                title: (typeof p.title === "string" && p.title ? p.title : p.name).slice(0, 60),
+               fit: p.fit === "whole" ? "whole" : "fill",
                credit: typeof p.credit === "string" ? p.credit.slice(0, 400) : "" })
   }
   return out

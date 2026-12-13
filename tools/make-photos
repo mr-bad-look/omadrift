@@ -1,21 +1,28 @@
 #!/bin/bash
-# Make the stills Omadrift can show on screens that don't drift, and the small
-# archive a release carries them in.
+# Make the stills Omadrift can show on a screen, and the archive a release
+# carries them in.
 #   tools/make-photos [output folder] [downloads folder]
-# Reads photos/sources.json (name, title, credit, address of the picture),
-# fetches each picture into the downloads folder (default
-# ~/.cache/omadrift/photo-sources) unless it is there already as <name>.jpg,
-# shrinks it to 3840 pixels wide, and writes into the output folder (default
-# ~/omadrift-release):
-#   omadrift-photos-1.tar    photos/<name>.jpg and photos/index.json
+# Reads photos/sources.json. Each picture there has a name, a title, a group
+# (roman, hubble, webb, classic, aerospace), its credit as its publisher gives
+# it, the page it comes from and the address of the file; and, where needed,
+#   "crop": [x, y, width, height]   the part of the file to use
+#   "fit": "whole"                  show all of it on black, rather than fill
+#                                   the screen and lose its edges
+# Each file is fetched into the downloads folder (default
+# ~/.cache/omadrift/photo-sources) unless it is there already, shrunk to 3840
+# pixels wide, and written with a small copy for the picker into the output
+# folder (default ~/omadrift-release):
+#   omadrift-photos-2.tar    photos/<name>.jpg, photos/thumbs/<name>.jpg and
+#                            photos/index.json
 # with its checksum in tiles/photos.sha256, which `setup` checks a download
-# against. Commit that file, then upload the archive to the release.
+# against, and the credits in photos/CREDITS.md. Commit those two files, then
+# upload the archive to the release.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 out=${1:-$HOME/omadrift-release}
 src=${2:-${XDG_CACHE_HOME:-$HOME/.cache}/omadrift/photo-sources}
-asset=omadrift-photos-1.tar
+asset=omadrift-photos-2.tar
 for tool in vips curl python3 tar sha256sum; do
   command -v "$tool" >/dev/null || { echo "Needs $tool." >&2; exit 1; }
 done
@@ -23,25 +30,66 @@ done
 mkdir -p "$out" "$src" "$here/tiles"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work/photos"
+mkdir -p "$work/photos/thumbs"
 
-while IFS=$'\t' read -r name url; do
+while IFS=$'\t' read -r name url fit crop; do
   [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Odd photo name: $name" >&2; exit 1; }
-  if [[ ! -s $src/$name.jpg ]]; then
+  ext=${url##*.}
+  [[ $ext =~ ^(jpg|jpeg|tif|tiff|png)$ ]] || { echo "Odd file type for $name: $url" >&2; exit 1; }
+  [[ $ext == jpeg ]] && ext=jpg
+  file=$src/$name.$ext
+  if [[ ! -s $file ]]; then
     echo "Fetching $name ..."
-    curl -fL --retry 3 -o "$src/$name.jpg.part" "$url"
-    mv "$src/$name.jpg.part" "$src/$name.jpg"
+    curl -fL --retry 3 -sS -o "$file.part" "$url"
+    mv "$file.part" "$file"
   fi
-  vips thumbnail "$src/$name.jpg" "$work/photos/$name.jpg[Q=88,strip,optimize_coding]" 3840 --height 100000 --size down 2>/dev/null
+  from=$file
+  if [[ $crop != - ]]; then
+    IFS=, read -r cx cy cw ch <<< "$crop"
+    vips crop "$file" "$work/crop.v" "$cx" "$cy" "$cw" "$ch" 2>/dev/null
+    from=$work/crop.v
+  fi
+  # Filling a screen, a picture is as wide as the widest screen; shown whole,
+  # it need be no taller than one.
+  tall=100000
+  [[ $fit == whole ]] && tall=2400
+  vips thumbnail "$from" "$work/photos/$name.jpg[Q=88,strip,optimize_coding]" 3840 --height "$tall" --size down 2>/dev/null
+  vips thumbnail "$work/photos/$name.jpg" "$work/photos/thumbs/$name.jpg[Q=80,strip,optimize_coding]" 1280 --height 1600 --size down 2>/dev/null
   echo "$name: $(vipsheader "$work/photos/$name.jpg" 2>/dev/null | sed 's/^[^:]*: //; s/ uchar.*//'), $(du -h "$work/photos/$name.jpg" | cut -f1)"
 done < <(python3 -I -c 'import json, sys
 for p in json.load(open(sys.argv[1]))["photos"]:
-    print(p["name"], p["url"], sep="\t")' "$here/photos/sources.json")
+    crop = ",".join(str(int(v)) for v in p["crop"]) if p.get("crop") else "-"
+    print(p["name"], p["url"], p.get("fit", "fill"), crop, sep="\t")' "$here/photos/sources.json")
 
-python3 -I -c 'import json, sys
-photos = [{"name": p["name"], "file": p["name"] + ".jpg", "title": p["title"], "credit": p["credit"]}
-          for p in json.load(open(sys.argv[1]))["photos"]]
-json.dump({"photos": photos}, open(sys.argv[2], "w"), indent=2)' "$here/photos/sources.json" "$work/photos/index.json"
+python3 -I - "$here/photos/sources.json" "$work/photos/index.json" "$here/photos/CREDITS.md" <<'PY'
+import json, sys
+photos = json.load(open(sys.argv[1]))["photos"]
+index = []
+for p in photos:
+    entry = {"name": p["name"], "file": p["name"] + ".jpg", "thumb": "thumbs/" + p["name"] + ".jpg",
+             "group": p["group"], "title": p["title"], "credit": p["credit"]}
+    if p.get("fit") == "whole":
+        entry["fit"] = "whole"
+    index.append(entry)
+json.dump({"photos": index}, open(sys.argv[2], "w"), indent=2, ensure_ascii=False)
+
+groups = [("roman", "Roman Space Telescope"), ("hubble", "Hubble Space Telescope"), ("webb", "Webb Space Telescope"),
+          ("classic", "Spaceflight"), ("aerospace", "Flight")]
+lines = ["# The stills, and whose they are", "",
+         "Omadrift's stills are other people's pictures, shown as published apart from being",
+         "made smaller (and, where noted, cut to a part). Each keeps its publisher's credit,",
+         "which the picker shows beside it. None of them is covered by Omadrift's own licence.", ""]
+for key, title in groups:
+    rows = [p for p in photos if p["group"] == key]
+    if not rows:
+        continue
+    lines += ["## " + title, ""]
+    for p in rows:
+        changed = "resized" + (", cropped" if p.get("crop") else "")
+        lines.append("- **%s.** Credit: %s. %s. [Source](%s) (%s)." % (p["title"], p["credit"].rstrip("."), p["licence"], p["page"], changed))
+    lines.append("")
+open(sys.argv[3], "w").write("\n".join(lines))
+PY
 
 tar -cf "$out/$asset.part" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$work" photos
 mv "$out/$asset.part" "$out/$asset"

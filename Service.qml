@@ -986,6 +986,7 @@ Item {
             next.opacity = 0
             next.glow = glow
             next.cutout = scene.glowClip
+            next.whole = !glow && !!scene.photo && scene.photo.fit === "whole"
             next.path = scene.stillSource
           }
           function landed(index, ok) {
@@ -1031,6 +1032,8 @@ Item {
     property bool glow: false
     // The part of the picture's file to show, for the glow; none for all of it.
     property rect cutout
+    // All of the picture on black, rather than filling the screen and losing its edges.
+    property bool whole: false
     signal settled(bool ok)
     anchors.fill: parent
     opacity: 0
@@ -1047,7 +1050,7 @@ Item {
       source: pic.path !== "" ? Util.fileUrl(pic.path) : ""
       sourceSize: pic.glow || !(pic.width > 0) ? undefined
         : Qt.size(Math.ceil(pic.width * Screen.devicePixelRatio), Math.ceil(pic.height * Screen.devicePixelRatio))
-      fillMode: Image.PreserveAspectCrop
+      fillMode: pic.whole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
       asynchronous: true
       cache: false
       smooth: true

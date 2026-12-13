@@ -8,7 +8,12 @@
       "about": "A star-forming cloud in Carina, 7,500 light-years away, in 1.3 billion pixels.",
       "zoom": 0.5,
       "thumb": "gum31.jpg",
-      "download": "410 MB"
+      "download": "410 MB",
+      "release": "tiles-gum31-1",
+      "archive": "omadrift-gum31-standard.tar",
+      "full": "omadrift-gum31-full.tar",
+      "space": 900,
+      "fullSpace": 1900
     },
     {
       "name": "cosmic-cliffs",
@@ -18,7 +23,10 @@
       "about": "The edge of the same cloud, Gum 31, as Webb's infrared camera saw it.",
       "zoom": 1,
       "thumb": "cosmic-cliffs.jpg",
-      "download": ""
+      "download": "",
+      "release": "tiles-cosmic-cliffs-1",
+      "archive": "omadrift-cosmic-cliffs.tar",
+      "space": 200
     }
   ]
 }

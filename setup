@@ -1,76 +1,116 @@
 #!/bin/bash
-# Fetch the image Omadrift shows. The plugin comes from git; its tiles are too
-# big for that, so they are a release download, checked against the checksums
-# kept here in tiles/.
-#   setup            the standard tiles: everything up to half zoom, about 400 MB,
-#                    and six stills for screens that don't drift, 23 MB
-#   setup --full     the full-detail tiles as well, about 890 MB more
+# Fetch the pictures Omadrift shows. The plugin comes from git; its images are
+# too big for that, so they are release downloads, checked against the
+# checksums kept here in tiles/.
+#   setup            Gum 31's standard tiles (everything up to half zoom, about
+#                    400 MB) and the stills, about 90 MB
+#   setup <image>    another image's tiles; --check lists them
+#   setup --full     Gum 31's full-detail tiles as well, about 890 MB more
 #   setup --check    say what is here, change nothing
-# Tiles go to ~/.local/share/omadrift. Nothing else on the machine is changed.
+# Everything goes to ~/.local/share/omadrift. Nothing else on the machine is changed.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-name=gum31
-release=tiles-gum31-1
 share="$HOME/.local/share/omadrift"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/omadrift"
-sums="$here/tiles/$name.sha256"
-photos=omadrift-photos-1.tar
+index="$here/images/index.json"
+photos=omadrift-photos-2.tar
+photos_release=photos-2
 
-have_standard() { [[ -f $share/$name.dzi && -d $share/${name}_files ]]; }
-# The image's finest level, from its size in the .dzi.
+usage() { sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# One line for each image the plugin knows: name, title, release, archive,
+# space needed (MB), full-detail archive or -, space that needs, download size or -.
+images() {
+  python3 -I -c 'import json, re, sys
+for i in json.load(open(sys.argv[1]))["images"]:
+    row = [i["name"], i.get("title", i["name"]), i.get("release", "-"), i.get("archive", "-"), str(int(i.get("space", 0))),
+           i.get("full", "-"), str(int(i.get("fullSpace", 0))), i.get("download") or "-"]
+    if all(re.fullmatch(r"[A-Za-z0-9 ._-]+", v) for v in row):
+        print("\t".join(row))' "$index"
+}
+# Sets title, release, archive, space, full and full_space for image $1.
+lookup() {
+  local line
+  line=$(images | awk -F'\t' -v n="$1" '$1 == n') || true
+  [[ -n $line ]] || return 1
+  IFS=$'\t' read -r _ title release archive space full full_space _ <<< "$line"
+}
+
+have_tiles() { [[ -f $share/$1.dzi && -d $share/${1}_files ]]; }
+# An image's finest level, from its size in the .dzi.
 finest() {
   python3 -I -c 'import math, re, sys
 t = open(sys.argv[1]).read()
-print(math.ceil(math.log2(max(int(re.search(r"Width=\"(\d+)\"", t).group(1)), int(re.search(r"Height=\"(\d+)\"", t).group(1))))))' "$share/$name.dzi"
+print(math.ceil(math.log2(max(int(re.search(r"Width=\"(\d+)\"", t).group(1)), int(re.search(r"Height=\"(\d+)\"", t).group(1))))))' "$share/$1.dzi"
 }
-have_full() { have_standard && [[ -d $share/${name}_files/$(finest) ]]; }
-have_photos() { [[ -f $share/photos/index.json ]]; }
+have_full() { have_tiles "$1" && [[ -d $share/${1}_files/$(finest "$1") ]]; }
+# The stills with the small copies the picker shows; older sets lack those.
+have_photos() { [[ -f $share/photos/index.json && -d $share/photos/thumbs ]]; }
 
 check() {
-  if ! have_standard; then echo "No tiles in $share yet. Run: $here/setup"; return; fi
-  echo "Tiles are in $share ($(du -sh "$share" | cut -f1))."
-  if have_full; then
-    echo "Full-detail tiles are here too."
-  else
-    echo "Standard tiles: zoom up to Half. For Full detail: $here/setup --full"
-  fi
+  local name title release archive space full full_space download
+  while IFS=$'\t' read -r name title release archive space full full_space download; do
+    if ! have_tiles "$name"; then
+      if [[ $name == gum31 ]]; then echo "$title: not here yet. Run: $here/setup"
+      else echo "$title: not here yet${download:+ ($download)}. Run: $here/setup $name"; fi
+    elif [[ $full == - ]]; then
+      echo "$title: here."
+    elif have_full "$name"; then
+      echo "$title: here, with the full-detail tiles."
+    else
+      echo "$title: here, zoom up to Half. For Full detail: $here/setup --full"
+    fi
+  done < <(images | sed 's/\t-$/\t/')
   if have_photos; then
-    echo "The stills for other screens are here too."
+    echo "The stills are here."
+  elif [[ -f $share/photos/index.json ]]; then
+    echo "The stills here are the first six; there are more now. Run: $here/setup"
   else
-    echo "No stills for other screens yet (only needed with several monitors). Run: $here/setup"
+    echo "No stills yet. Run: $here/setup"
   fi
+  [[ ! -d $share ]] || echo "In all, $(du -sh "$share" | cut -f1) in $share."
 }
 
 mode=standard
+name=gum31
 case ${1:-} in
   "") ;;
   --full) mode=full ;;
-  --check) check; exit 0 ;;
-  *) sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  --check) [[ -f $index ]] || { echo "No list of images at $index; is this a complete copy of the plugin?" >&2; exit 1; }
+           check; exit 0 ;;
+  -*) usage ;;
+  *) name=$1 ;;
 esac
 
 for tool in curl tar sha256sum python3; do
   command -v "$tool" >/dev/null || { echo "Needs $tool." >&2; exit 1; }
 done
+[[ -f $index ]] || { echo "No list of images at $index; is this a complete copy of the plugin?" >&2; exit 1; }
+lookup "$name" || { echo "No image called $name. The images are:" >&2; images | cut -f1 | sed 's/^/  /' >&2; exit 2; }
+[[ $archive != - && $release != - ]] || { echo "$title has no download yet." >&2; exit 1; }
+sums="$here/tiles/$name.sha256"
 [[ -f $sums ]] || { echo "No checksums at $sums; is this a complete copy of the plugin?" >&2; exit 1; }
 
-# Where the releases are: beside the repository this copy was cloned from,
-# unless OMADRIFT_TILES_URL names another place (a mirror, or a folder).
-base=${OMADRIFT_TILES_URL:-}
-if [[ -z $base ]]; then
-  origin=$(git -C "$here" remote get-url origin 2>/dev/null || true)
-  if [[ $origin =~ github\.com[:/]+([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]]; then
-    base="https://github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}/releases/download/$release"
+# Where a release is: beside the repository this copy was cloned from, unless
+# OMADRIFT_TILES_URL names another place (a mirror, or a folder) that holds
+# every archive.
+origin=$(git -C "$here" remote get-url origin 2>/dev/null || true)
+base_of() {  # base_of <release>
+  if [[ -n ${OMADRIFT_TILES_URL:-} ]]; then
+    echo "$OMADRIFT_TILES_URL"
+  elif [[ $origin =~ github\.com[:/]+([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]]; then
+    echo "https://github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}/releases/download/$1"
   else
-    echo "Can't tell where the tiles are published: this copy has no GitHub origin." >&2
-    echo "Set OMADRIFT_TILES_URL to the address of the folder holding the tile archives." >&2
-    exit 1
+    echo "Can't tell where the downloads are published: this copy has no GitHub origin." >&2
+    echo "Set OMADRIFT_TILES_URL to the address of the folder holding the archives." >&2
+    return 1
   fi
-fi
+}
 
-fetch() {  # fetch <archive name> <free space needed, MB> [checksum file]
-  local asset=$1 need=$2 sums=${3:-$sums} want got free
+fetch() {  # fetch <archive name> <release> <free space needed, MB> <checksum file>
+  local asset=$1 base need=$3 sums=$4 want got free
+  base=$(base_of "$2")
   want=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$sums")
   [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "No checksum for $asset in $sums" >&2; exit 1; }
   mkdir -p "$cache" "$share"
@@ -88,18 +128,22 @@ fetch() {  # fetch <archive name> <free space needed, MB> [checksum file]
   echo "Checksum matches. Unpacking into $share ..."
   # Unpacked aside and moved in, the image's own .dzi last: the drift starts
   # the moment that file is there, and by then every tile is.
-  local aside="$share/.unpack.$$" item pyramid level
+  local aside="$share/.unpack.$$" item folder inner
   rm -rf -- "$aside"
   mkdir "$aside"
   tar -xf "$cache/$asset.part" -C "$aside" --no-same-owner --no-same-permissions
   for item in "$aside"/*; do
     [[ -e $item ]] || continue
     if [[ -d $item && -d $share/${item##*/} ]]; then
-      # A pyramid that is already here gains the levels it lacks.
-      pyramid=${item##*/}
-      for level in "$item"/*; do
-        if [[ ! -e $share/$pyramid/${level##*/} ]]; then mv "$level" "$share/$pyramid/"; fi
+      # A folder that is already here gains what it lacks: a pyramid its
+      # finer levels, the stills their new pictures.
+      folder=${item##*/}
+      for inner in "$item"/*; do
+        if [[ ! -e $share/$folder/${inner##*/} ]]; then mv "$inner" "$share/$folder/"; fi
       done
+      # The list of stills is rewritten in place, last, so the running
+      # plugin sees it change once every picture it names is there.
+      if [[ -f $item/index.json ]]; then cat "$item/index.json" > "$share/$folder/index.json"; fi
     elif [[ ${item##*/} != "$name.dzi" && ! -e $share/${item##*/} ]]; then
       mv "$item" "$share/"
     fi
@@ -109,24 +153,24 @@ fetch() {  # fetch <archive name> <free space needed, MB> [checksum file]
   rm -f -- "$cache/$asset.part"
 }
 
-if ! have_standard; then
-  fetch "omadrift-$name-standard.tar" 900
+if ! have_tiles "$name"; then
+  fetch "$archive" "$release" "$space" "$sums"
 else
-  echo "The standard tiles are already in $share."
+  echo "$title's tiles are already in $share."
 fi
 if have_photos; then
-  echo "The stills for other screens are already there."
+  echo "The stills are already there."
 elif [[ -f $here/tiles/photos.sha256 ]]; then
-  fetch "$photos" 60 "$here/tiles/photos.sha256"
+  fetch "$photos" "$photos_release" 200 "$here/tiles/photos.sha256"
 fi
 if [[ $mode == full ]]; then
-  if have_full; then
+  if have_full "$name"; then
     echo "The full-detail tiles are already there."
   else
-    fetch "omadrift-$name-full.tar" 1900
+    fetch "$full" "$release" "$full_space" "$sums"
   fi
   # Written in place, so the running drift sees the change.
-  printf '{"topLevel": %s}\n' "$(finest)" > "$share/$name.pack.json"
+  printf '{"topLevel": %s}\n' "$(finest "$name")" > "$share/$name.pack.json"
 fi
 check
-echo "The drift picks the tiles up by itself within a few seconds; its button is on the bar (right-click for the menu)."
+echo "Omadrift picks new pictures up by itself within a few seconds; its button is on the bar (right-click for the picker)."

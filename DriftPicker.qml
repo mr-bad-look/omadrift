@@ -85,7 +85,8 @@ Item {
     for (var photo of service.photos) {
       out.push({ key: "photo:" + photo.name, kind: "photo", name: photo.name, title: photo.title,
                  line: "Still" + (groupNames[photo.group] ? " · " + groupNames[photo.group] : ""),
-                 credit: photo.credit, thumb: service.share + "photos/" + (photo.thumb || photo.file), here: true })
+                 credit: photo.credit, thumb: service.share + "photos/" + (photo.thumb || photo.file), here: true,
+                 whole: photo.fit === "whole" })
     }
     out.push({ key: "glow", kind: "glow", name: "", title: "Soft glow", line: "A dim, soft wash of the drift image's colours",
                credit: "", thumb: "", here: true })
@@ -434,6 +435,7 @@ Item {
                   // The glow's card shows the image it would be a wash of.
                   glowOf: root.lead ? root.thumbOfImage(root.lead.plan.image) : ""
                   load: card.near && root.opened
+                  fitted: card.selected && !!card.item && card.item.whole === true
                   decodeWidth: window.cardW
                   decodeHeight: window.cardH
                 }
@@ -481,43 +483,56 @@ Item {
         }
 
         // ---------- What the picture in the middle is ----------
-        Column {
-          width: parent.width
-          spacing: window.u(2)
+        // On a plate of its own: the desktop behind it may be anything.
+        Rectangle {
+          id: caption
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: Math.min(parent.width, Math.max(captionTitle.implicitWidth, captionLine.implicitWidth) + 2 * window.u(18))
+          height: captionColumn.height + 2 * window.u(7)
+          color: Util.alpha(Commons.Color.popups.background, 0.82)
+          radius: Style.cornerRadius
 
-          Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            textFormat: Text.PlainText
-            text: root.entry ? root.entry.title : ""
-            color: Commons.Color.imagePicker.text
-            style: Text.Outline
-            styleColor: Util.alpha(Commons.Color.background, 0.7)
-            font.family: root.fontFamily
-            font.pixelSize: Math.round(Style.font.display * Math.min(1, window.unit + 0.1))
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-          }
-          Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            textFormat: Text.PlainText
-            text: {
-              var e = root.entry
-              if (!e) return ""
-              if (!e.here) return "Not on this machine yet" + (e.download ? " (" + e.download + ")" : "") + ". In a terminal: "
-                + "~/.config/omarchy/plugins/mr-bad-look.omadrift/setup " + e.name
-              var where = root.target === "" ? (root.screenNames.length > 1 ? "every screen" : "") : root.target
-              var state = root.shownAlready ? (where ? "Showing on " + where : "Showing now") : "Enter to show" + (where ? " on " + where : "")
-              return e.line + (e.credit ? " · " + e.credit : "") + " · " + state
+          MouseArea { anchors.fill: parent }
+
+          Column {
+            id: captionColumn
+            x: window.u(18)
+            y: window.u(7)
+            width: parent.width - 2 * x
+            spacing: window.u(1)
+
+            Text {
+              id: captionTitle
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              textFormat: Text.PlainText
+              text: root.entry ? root.entry.title : ""
+              color: Commons.Color.imagePicker.text
+              font.family: root.fontFamily
+              font.pixelSize: Math.round(Style.font.display * Math.min(1, window.unit + 0.1))
+              font.weight: Font.DemiBold
+              elide: Text.ElideRight
             }
-            color: Commons.Color.imagePicker.text
-            opacity: 0.88
-            style: Text.Outline
-            styleColor: Util.alpha(Commons.Color.background, 0.7)
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.subtitle
-            elide: Text.ElideMiddle
+            Text {
+              id: captionLine
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              textFormat: Text.PlainText
+              text: {
+                var e = root.entry
+                if (!e) return ""
+                if (!e.here) return "Not on this machine yet" + (e.download ? " (" + e.download + ")" : "") + ". In a terminal: "
+                  + "~/.config/omarchy/plugins/mr-bad-look.omadrift/setup " + e.name
+                var where = root.target === "" ? (root.screenNames.length > 1 ? "every screen" : "") : root.target
+                var state = root.shownAlready ? (where ? "Showing on " + where : "Showing now") : "Enter to show" + (where ? " on " + where : "")
+                return e.line + (e.credit ? " · " + e.credit : "") + " · " + state
+              }
+              color: Commons.Color.imagePicker.text
+              opacity: 0.85
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.subtitle
+              elide: Text.ElideMiddle
+            }
           }
         }
 
@@ -789,8 +804,12 @@ Item {
     property real decodeHeight: 396
     property rect region: Qt.rect(0, 0, 1, 1)
     property bool blurred: entry ? entry.kind === "glow" : false
+    // All of the picture on black, as a screen shows a still marked so.
+    property bool fitted: entry ? entry.whole === true : false
     readonly property string path: !entry ? "" : entry.kind === "glow" ? glowOf : entry.thumb
     clip: true
+
+    Rectangle { anchors.fill: parent; color: "black"; visible: pic.fitted }
 
     Image {
       id: image
@@ -802,7 +821,7 @@ Item {
       source: pic.load && pic.path !== "" ? Util.fileUrl(pic.path) : ""
       // A part of the picture, enlarged, needs all of the file's pixels.
       sourceSize: whole ? Qt.size(Math.ceil(pic.decodeWidth * Screen.devicePixelRatio), Math.ceil(pic.decodeHeight * Screen.devicePixelRatio)) : undefined
-      fillMode: Image.PreserveAspectCrop
+      fillMode: pic.fitted ? Image.PreserveAspectFit : Image.PreserveAspectCrop
       asynchronous: true
       cache: true
       smooth: true

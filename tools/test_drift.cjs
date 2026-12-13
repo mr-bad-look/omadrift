@@ -432,9 +432,9 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
 {
   const list = D.photoList({ photos: [
     { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A" },
-    { name: "b", file: "b.jpg", thumb: "../b.jpg", group: "x y" } ] })
-  assert.deepStrictEqual(list[0], { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A", credit: "" })
-  assert.deepStrictEqual([list[1].thumb, list[1].group], ["", ""], "a thumb that leaves the folder, a group that isn't plain")
+    { name: "b", file: "b.jpg", thumb: "../b.jpg", group: "x y", fit: "whole" } ] })
+  assert.deepStrictEqual(list[0], { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A", fit: "fill", credit: "" })
+  assert.deepStrictEqual([list[1].thumb, list[1].group, list[1].fit], ["", "", "whole"], "a thumb that leaves the folder, a group that isn't plain")
 }
 
 // The images known by name.
