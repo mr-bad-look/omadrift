@@ -357,25 +357,36 @@ Item {
       width: Math.min(window.width - window.u(48), window.u(1320))
       height: layout.height
       focus: true
-      Keys.onPressed: function(event) { root.key(event) }
-      // Some compositors drop the picker's hold on the keyboard when another
-      // screen's background is replaced under it. Ask for it again.
-      onActiveFocusChanged: if (!activeFocus && root.opened) regain.restart()
+      Keys.onPressed: function(event) { regain.tries = 0; root.key(event) }
+      // The picker can lose the keyboard when a screen's background is
+      // replaced under it (a window of this same shell coming or going). It
+      // lets go and takes hold again at once, a few times at most; keys
+      // pressed in that instant are missed.
+      onActiveFocusChanged: if (!activeFocus && root.opened && !regain.running) regain.release()
       Timer {
         id: regain
-        interval: 80
-        onTriggered: {
-          if (!root.opened || stage.activeFocus) return
+        property int tries: 0
+        property bool letGo: false
+        interval: 30
+        repeat: true
+        function release() {
+          if (tries >= 24) return
+          tries++
+          letGo = true
           window.shownKeyboardFocus = WlrKeyboardFocus.None
-          again.restart()
+          start()
         }
-      }
-      Timer {
-        id: again
-        interval: 80
         onTriggered: {
-          window.shownKeyboardFocus = WlrKeyboardFocus.Exclusive
-          stage.forceActiveFocus()
+          if (letGo) {
+            letGo = false
+            window.shownKeyboardFocus = WlrKeyboardFocus.Exclusive
+            stage.forceActiveFocus()
+            interval = 120   // time for the keyboard to come back before trying again
+            return
+          }
+          interval = 30
+          stop()
+          if (root.opened && !stage.activeFocus) release()
         }
       }
       Component.onCompleted: forceActiveFocus()
