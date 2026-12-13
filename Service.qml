@@ -139,6 +139,52 @@ Item {
   // Every connected screen's scene (below), for the picker.
   readonly property var sceneList: scenes.instances
 
+  // One picture across several screens ("span": true, see Drift.wall). Every
+  // screen has a rectangle on a shared wall: where the compositor has it,
+  // scaled by its physical size where Hyprland knows the panel's, then
+  // whatever was arranged by hand ("wall" in the settings).
+  // How large a screen is: the panel's millimetres as Hyprland reports them
+  // (turned with the screen), and the millimetres one logical pixel measures,
+  // 0 unless the figures are believable: both ways agreeing, a pixel between
+  // a twentieth of a millimetre and two. Qt's own figure is passed on in the
+  // status only; where a screen gives no size it is 100 to the inch.
+  function physicalOf(screen) {
+    var monitor = Hyprland.monitorFor(screen), ipc = monitor ? monitor.lastIpcObject : null
+    var w = ipc && ipc.physicalWidth > 0 ? Number(ipc.physicalWidth) : 0
+    var h = ipc && ipc.physicalHeight > 0 ? Number(ipc.physicalHeight) : 0
+    if (ipc && Number(ipc.transform) % 2 === 1) { var turned = w; w = h; h = turned }
+    var across = w > 0 && screen.width > 0 ? w / screen.width : 0, down = h > 0 && screen.height > 0 ? h / screen.height : 0
+    var believable = across > 0.05 && across < 2 && down > 0.05 && down < 2 && Math.abs(across - down) < 0.1 * across
+    return { mm: w > 0 && h > 0 ? [w, h] : null, mmPerPixel: believable ? (across + down) / 2 : 0,
+             qtPixelsPerMm: Math.round(screen.physicalPixelDensity * 1000) / 1000 }
+  }
+  readonly property var wallScreens: Quickshell.screens.map(function(screen) {
+    return { name: screen.name, x: screen.x, y: screen.y, width: screen.width, height: screen.height,
+             mm: root.physicalOf(screen).mmPerPixel }
+  })
+  readonly property var wallSaved: Drift.wall(root.config, root.wallScreens)
+  // An arrangement being tried in the picker ({ name: { x, y, scale } } for
+  // every screen): the screens follow it at once, and nothing is written
+  // until the picker saves it.
+  property var wallDraft: null
+  readonly property var wallNow: wallDraft ? Drift.wall(Drift.withWall(root.config, "", wallDraft), root.wallScreens) : wallSaved
+  // The size a spanned still is decoded for, in screen pixels: the box it
+  // fills at the finest of the spanned screens, and the same on all of them.
+  // Qt crops a picture to whole pixels of its decoded copy, so copies of
+  // different sizes would sit a fraction of a pixel apart at the seams. From
+  // the saved arrangement, so that trying one doesn't decode at every step.
+  readonly property size spanDecode: {
+    var wall = root.wallSaved, finest = 0
+    if (!wall.bounds) return Qt.size(0, 0)
+    for (var screen of Quickshell.screens) {
+      var r = wall.rects[screen.name]
+      if (r && r.member) finest = Math.max(finest, (screen.devicePixelRatio > 0 ? screen.devicePixelRatio : 1) / r.scale)
+    }
+    return Qt.size(Math.ceil(wall.bounds.width * finest), Math.ceil(wall.bounds.height * finest))
+  }
+  // Where every screen would sit with nothing arranged by hand.
+  function wallDefaults() { return Drift.wallDefaults(root.wallScreens) }
+
   // Held still: for now (drift pause, until the shell restarts) or for good
   // ("paused": true in the settings).
   property bool paused: false
@@ -297,6 +343,9 @@ Item {
       out.photos = root.photos.map(function(p) { return { name: p.name, title: p.title, credit: p.credit, group: p.group, file: p.file, thumb: p.thumb } })
       out.share = root.share
       out.images = root.images.map(function(i) { return { name: i.name, title: i.title, telescope: i.telescope, here: i.here, layers: i.layers } })
+      // One picture across several screens: who shares it and the box it fills.
+      out.span = { on: root.config.span === true, members: root.wallNow.members, bounds: root.wallNow.bounds, trying: root.wallDraft !== null,
+                   decode: [root.spanDecode.width, root.spanDecode.height] }
       out.monitors = monitors
       out.screens = screens
       return JSON.stringify(out)
@@ -479,6 +528,20 @@ Item {
         return Qt.rect(Math.floor(c.x * s), Math.floor(c.y * s), Math.ceil(c.width * s), Math.ceil(c.height * s))
       }
 
+      // One picture across several screens (Drift.wall): whether this screen
+      // is one of them, and the box the picture fills (all of them together)
+      // as it falls in this screen's window, in logical pixels.
+      readonly property bool inSpan: root.wallNow.members.indexOf(name) >= 0
+      // Stills for now: a drifting image keeps to each screen.
+      readonly property bool spansStill: inSpan && show === "photo"
+      function boxIn(wall) {
+        var mine = wall.rects[scene.name]
+        if (!scene.inSpan || !wall.bounds || !mine) return Qt.rect(0, 0, 0, 0)
+        var b = Drift.spanBox(wall.bounds, mine)
+        return Qt.rect(b.x, b.y, b.width, b.height)
+      }
+      readonly property rect spanBox: boxIn(root.wallNow)
+
       // From a drift to a still or back, the window that is going stays up,
       // picture intact, until the one taking over has shown (the compositor
       // fades that in on top), and goes a moment later. With nothing to take
@@ -533,6 +596,7 @@ Item {
         return {
           name: name, size: [modelData.width, modelData.height], pixels: [screenW, screenH],
           at: [modelData.x, modelData.y],
+          span: inSpan, wall: root.wallNow.rects[name] || null, physical: root.physicalOf(modelData),
           show: show, image: plan.image, source: source, valid: info !== null,
           title: title, credit: credit, photo: photo ? photo.name : "",
           zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, speed: speed, quality: quality,
@@ -989,16 +1053,35 @@ Item {
           // What was showing is kept while the screen moves on to a drift.
           property int front: 0
           readonly property var pictures: [pictureA, pictureB]
+          // The spanned picture's box and the size to decode it for; kept
+          // when this screen leaves the span, for the picture on its way out.
+          property rect box
+          property size decode
+          Connections {
+            target: scene
+            function onSpanBoxChanged() { if (scene.spanBox.width > 0) still.box = scene.spanBox }
+            function onSpansStillChanged() { still.follow() }
+          }
+          Connections {
+            target: root
+            function onSpanDecodeChanged() { if (root.spanDecode.width > 0) still.decode = root.spanDecode }
+          }
           function follow() {
             if (scene.stillSource === "") return
             var glow = scene.show === "glow", showing = pictures[front]
-            if (showing.path === scene.stillSource && showing.glow === glow && !fade.running) { pictures[1 - front].path = ""; return }
+            if (showing.path === scene.stillSource && showing.glow === glow && !fade.running) {
+              // The same picture, joining or leaving the span: it moves, nothing loads.
+              showing.spanned = scene.spansStill
+              pictures[1 - front].path = ""
+              return
+            }
             if (fade.running) fade.complete()
             var next = pictures[1 - front]
             next.opacity = 0
             next.glow = glow
             next.cutout = scene.glowClip
             next.whole = !glow && !!scene.photo && scene.photo.fit === "whole"
+            next.spanned = scene.spansStill
             next.path = scene.stillSource
           }
           function landed(index, ok) {
@@ -1008,7 +1091,7 @@ Item {
             fade.target = pictures[index]
             fade.start()
           }
-          Component.onCompleted: follow()
+          Component.onCompleted: { box = scene.spanBox; decode = root.spanDecode; follow() }
           Connections {
             target: scene
             function onStillSourceChanged() { still.follow() }
@@ -1028,8 +1111,20 @@ Item {
             }
           }
 
-          StillPicture { id: pictureA; z: still.front === 0 ? 0 : 1; onSettled: function(ok) { still.landed(0, ok) } }
-          StillPicture { id: pictureB; z: still.front === 1 ? 0 : 1; onSettled: function(ok) { still.landed(1, ok) } }
+          StillPicture {
+            id: pictureA
+            z: still.front === 0 ? 0 : 1
+            box: still.box
+            decode: still.decode
+            onSettled: function(ok) { still.landed(0, ok) }
+          }
+          StillPicture {
+            id: pictureB
+            z: still.front === 1 ? 0 : 1
+            box: still.box
+            decode: still.decode
+            onSettled: function(ok) { still.landed(1, ok) }
+          }
         }
       }
     }
@@ -1046,6 +1141,14 @@ Item {
     property rect cutout
     // All of the picture on black, rather than filling the screen and losing its edges.
     property bool whole: false
+    // One picture across several screens: this window shows its share. `box`
+    // is the box the picture fills (every spanned screen together) as it
+    // falls in this window, and `decode` the size to decode the picture for,
+    // in screen pixels.
+    property bool spanned: false
+    property rect box
+    property size decode
+    readonly property bool boxed: spanned && !glow && box.width > 0 && box.height > 0
     signal settled(bool ok)
     anchors.fill: parent
     opacity: 0
@@ -1053,14 +1156,18 @@ Item {
     readonly property int glowH: Math.max(1, Math.round(glowW * height / Math.max(1, width)))
 
     Image {
-      anchors.centerIn: parent
-      width: pic.glow ? pic.glowW : pic.width
-      height: pic.glow ? pic.glowH : pic.height
+      // In the middle of the window; spanning, over the box, where filling it
+      // (or fitting inside it) is the same picture on every screen.
+      x: pic.boxed ? pic.box.x : Math.round((pic.width - width) / 2)
+      y: pic.boxed ? pic.box.y : Math.round((pic.height - height) / 2)
+      width: pic.boxed ? pic.box.width : pic.glow ? pic.glowW : pic.width
+      height: pic.boxed ? pic.box.height : pic.glow ? pic.glowH : pic.height
       // Stretched a little past the screen: a blur fades out at its edges.
       scale: pic.glow && pic.width > 0 ? 1.3 * pic.width / pic.glowW : 1
       sourceClipRect: pic.glow && pic.cutout.width > 0 ? pic.cutout : undefined
       source: pic.path !== "" ? Util.fileUrl(pic.path) : ""
       sourceSize: pic.glow || !(pic.width > 0) ? undefined
+        : pic.boxed && pic.decode.width > 0 ? pic.decode
         : Qt.size(Math.ceil(pic.width * Screen.devicePixelRatio), Math.ceil(pic.height * Screen.devicePixelRatio))
       fillMode: pic.whole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
       asynchronous: true
