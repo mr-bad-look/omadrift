@@ -37,6 +37,11 @@ yours to sort out (see the [licence](LICENSE)).
 - Each screen can show something different: a drifting image, a still, a soft glow of
   the drift image's colours, or your usual wallpaper. Pick a screen in the picker to set
   it on its own; with none picked, a choice goes to all of them.
+- With more than one screen, "Span screens" shows one still across them, each screen
+  showing its part of it. "Arrange" lets you move and resize the screens in a small
+  panel, with the real screens following, until the picture lines up across their edges
+  (the bezels, a size difference, a gap between them). Drifting images are not spanned
+  yet.
 - Comes with 48 stills besides the drifting images: Roman, Hubble and Webb pictures,
   spaceflight photographs and a few aircraft. Each keeps its publisher's credit, listed
   in [photos/CREDITS.md](photos/CREDITS.md).

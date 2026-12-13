@@ -275,11 +275,24 @@ opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key bind
   is the part of the image in view (or, for one not yet shown, the middle at the zoom it
   would start at), cut from the image's small copy. Click a screen, or press Tab or its
   number, to make choices for that screen alone; again for all.
-- **The settings**: Speed, Depth, Zoom, Blacks, Quality, and the two switches. Down from
+- **The settings**: Speed, Depth, Zoom, Blacks, Quality, and the switches. Down from
   the pictures reaches them; a choice takes effect at once, for the picked screen or for
   all. Choices that can't apply are greyed (Zoom beyond what the tiles or the screen
   allow, Depth without layers, everything when nothing drifts on the screens in
   question), and the line at the bottom says what the choice under the cursor does.
+
+With more than one screen there are two more switches. **Span screens** (`s`) shows one
+still across the screens that share a choice, and the miniatures then sit as the screens
+do on the wall (see "One picture across several screens" below), each showing its part.
+**Arrange** (`r`) is there while spanning is on: the cards and the settings go away and
+a small panel in the middle of the screen shows the wall, so the screen's own edges stay
+in view. Drag a screen to move it (it comes to rest against a neighbour's edge or level
+with it; hold Shift to move it freely), and turn the wheel over it to resize it about
+its centre. By keyboard, Tab or a screen's number picks one, the arrows move it one
+wall unit (ten with Shift), `+` and `-` resize it by a thousandth (a hundredth with
+Shift), and `0` or Reset puts every screen back where it sits by default. The real
+screens follow as you go; the settings file is written when a drag ends or the keys
+rest. Esc, Enter, Done or a click outside the panel goes back to the picker.
 
 Enter (or a click on the middle card) shows the picture and leaves the picker open; Esc
 or a click outside closes it. The picker reads what the screens are doing straight from
@@ -306,6 +319,20 @@ unless a screen has its own value under `monitors`:
 }
 ```
 
+One still across two screens, the second moved and made a little smaller so the picture
+lines up:
+
+```json
+{
+  "show": "photo",
+  "photo": "carina-nebula",
+  "span": true,
+  "wall": {
+    "DP-2": { "x": 1470, "y": -60, "scale": 0.92 }
+  }
+}
+```
+
 | key | default | |
 |---|---|---|
 | `enabled` | `true` | false shows the usual wallpaper everywhere and frees the tiles |
@@ -319,6 +346,8 @@ unless a screen has its own value under `monitors`:
 | `depth` | `1` | how much to exaggerate real perspective: 1 true, 0 flat (the picker offers 1, 1.5, 2.5); flat for an image without layers from `make-layers`. Values above 4, from older versions, count as 1.5 |
 | `blacks` | `0` | deepens the blacks: 0.3 a little, 1 a lot |
 | `monitors` | | per-screen values, by monitor name: any of `show`, `image`, `source`, `photo`, `zoom`, `speed`, `depth`, `blacks`, `quality` |
+| `span` | `false` | one still across the screens that share a choice (those with no `show`, `image`, `source` or `photo` of their own under `monitors`), each showing its part. With fewer than two such screens it changes nothing. Drifting images are not spanned yet |
+| `wall` | | where screens sit on the wall the spanned picture is laid over, by monitor name: `x`, `y` (the top left corner) and `scale` (0.25 to 4). Only screens moved from where they sit by default need an entry; the picker's Arrange writes them |
 | `paused` | `false` | hold everything still (as `omarchy-shell omadrift pause`, but kept across restarts) |
 | `pauseVideoWallpaper` | `true` | pause a video wallpaper (OWE) hidden under the drift while it shows |
 | `behindWindows` | `false` | keep drifting under tiled windows too |
@@ -338,8 +367,31 @@ inside the mosaic's border, blurred and dimmed. The stills come with `setup`
 (`tools/make-photos` builds the archive from `photos/sources.json`, and writes
 `photos/CREDITS.md`).
 
-The figures the picker shows beside a choice, and the distances behind the depth, are
-approximations: good enough to choose by, not to quote.
+**One picture across several screens.** With `span` on, the screens that share a choice
+are laid out on a wall, measured in the pixels of a screen at scale 1: a screen's
+rectangle is its `x`, `y`, and its width and height in logical pixels times its `scale`.
+The still is fitted to the box around those rectangles, filling it (or, for a still
+marked `"fit": "whole"`, shown entire on black inside it), and each screen shows the
+part of it under its own rectangle. So moving a screen on the wall moves the picture
+behind it, and a larger `scale` makes the screen cover more of the picture, which is
+what a physically larger screen should do. A screen with a picture of its own is not
+part of this and shows that picture as it always did.
+
+By default the screens sit on the wall as the compositor has them. Where the compositor
+reports a believable physical size for the screens, a screen's default `scale` is its
+size in millimetres per logical pixel against the first such screen's, and screens that
+touch keep touching, slid along the shared edge in proportion. These sizes come from
+the monitors themselves and are often rounded or wrong, and they know nothing of bezels
+or of a gap between two screens, so the default is a starting point and Arrange is
+there to finish it by eye. `omarchy-shell omadrift status` reports, for each screen,
+its rectangle on the wall, whether it is part of the span, and the size it was told.
+
+Every screen in the span decodes the still at one size, the box's size in the pixels
+of the finest screen, because the picture is cropped to whole pixels of the decoded
+copy and two different copies would sit a fraction of a pixel apart at the seam.
+
+The figures the picker shows beside a choice, the distances behind the depth, and the
+sizes the screens report, are approximations: good enough to choose by, not to quote.
 
 When a window covers the desktop, or the drift is paused, the view eases to a stop over
 1.5 seconds and eases away again afterwards, rather than cutting off.
