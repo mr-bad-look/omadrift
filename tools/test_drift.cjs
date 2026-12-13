@@ -433,7 +433,7 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   const list = D.photoList({ photos: [
     { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A" },
     { name: "b", file: "b.jpg", thumb: "../b.jpg", group: "x y", fit: "whole" } ] })
-  assert.deepStrictEqual(list[0], { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", title: "A", fit: "fill", credit: "" })
+  assert.deepStrictEqual(list[0], { name: "a", file: "a.jpg", thumb: "thumbs/a.jpg", group: "hubble", category: "", title: "A", fit: "fill", credit: "" })
   assert.deepStrictEqual([list[1].thumb, list[1].group, list[1].fit], ["", "", "whole"], "a thumb that leaves the folder, a group that isn't plain")
 }
 
@@ -592,6 +592,79 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
     near(box.x + (box.width - 3840 * s) / 2, onDesk.x); near(box.y + (box.height - 2400 * s) / 2, onDesk.y)
     near(3840 * s, onDesk.width)
   }
+}
+
+// The picker's categories.
+{
+  assert.strictEqual(D.categoryOf("drift", "", ""), "drift")
+  assert.strictEqual(D.categoryOf("glow", "", ""), "drift")
+  assert.strictEqual(D.categoryOf("wallpaper", "", ""), "")
+  assert.strictEqual(D.categoryOf("photo", "roman", ""), "space")
+  assert.strictEqual(D.categoryOf("photo", "hubble", ""), "space")
+  assert.strictEqual(D.categoryOf("photo", "webb", ""), "space")
+  assert.strictEqual(D.categoryOf("photo", "classic", ""), "spaceflight")
+  assert.strictEqual(D.categoryOf("photo", "aerospace", ""), "aerospace")
+  // A group nobody has heard of still shows somewhere besides "All".
+  assert.strictEqual(D.categoryOf("photo", "balloons", ""), "space")
+  assert.strictEqual(D.categoryOf("photo", "", ""), "space")
+  // A still's own category wins where it is one of the ribbon's, and only then.
+  assert.strictEqual(D.categoryOf("photo", "roman", "aerospace"), "aerospace")
+  assert.strictEqual(D.categoryOf("photo", "classic", "nonsense"), "spaceflight")
+  assert.strictEqual(D.categoryOf("photo", "classic", "all"), "spaceflight")
+  assert.strictEqual(D.categoryOf("photo", "__proto__", ""), "space")
+  assert.strictEqual(D.categoryOf("photo", "constructor", ""), "space")
+  assert.strictEqual(D.categoryOf("photo", "roman", "constructor"), "space")
+
+  // Every group the stills come in has a category on the ribbon.
+  const keys = D.CATEGORIES.map(c => c.key)
+  assert.strictEqual(keys[0], "all")
+  assert.strictEqual(new Set(keys).size, keys.length)
+  for (const group of Object.keys(D.GROUP_CATEGORY)) assert.ok(keys.indexOf(D.GROUP_CATEGORY[group]) > 0, group)
+  const sources = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "photos", "sources.json"), "utf8")).photos
+  for (const p of sources) assert.ok(D.GROUP_CATEGORY[p.group], p.name + ": group " + p.group + " has no category")
+
+  const entries = [
+    { key: "drift:a", category: "drift" }, { key: "drift:b", category: "drift" },
+    { key: "photo:x", category: "space" }, { key: "photo:y", category: "aerospace" }, { key: "photo:z", category: "space" },
+    { key: "glow", category: "drift" }, { key: "wallpaper", category: "" } ]
+  assert.deepStrictEqual(D.categoryList(entries).map(c => [c.key, c.count]),
+    [["all", 7], ["drift", 3], ["space", 2], ["aerospace", 1]])
+  assert.deepStrictEqual(D.categoryList([]).map(c => [c.key, c.count]), [["all", 0]])
+  assert.deepStrictEqual(D.categoryList(null).map(c => c.key), ["all"])
+  assert.strictEqual(D.inCategory(entries, "all").length, 7)
+  assert.deepStrictEqual(D.inCategory(entries, "drift").map(e => e.key), ["drift:a", "drift:b", "glow"])
+  assert.deepStrictEqual(D.inCategory(entries, "space").map(e => e.key), ["photo:x", "photo:z"])
+  assert.deepStrictEqual(D.inCategory(entries, "spaceflight"), [])
+
+  // A still's category is read from the index only when it is a plain word.
+  const listed = D.photoList({ photos: [
+    { name: "a", file: "a.jpg", group: "roman" },
+    { name: "b", file: "b.jpg", group: "roman", category: "aerospace" },
+    { name: "c", file: "c.jpg", group: "roman", category: "<b>" } ] })
+  assert.deepStrictEqual(listed.map(p => p.category), ["", "aerospace", ""])
+}
+
+// Cards go round the row: each has one place, as many to the left of the
+// middle as to the right, give or take one, however few there are.
+{
+  for (const n of [1, 2, 3, 4, 5, 9, 12, 50]) {
+    for (let at = 0; at < n; at++) {
+      const offsets = []
+      for (let i = 0; i < n; i++) offsets.push(D.ringOffset(i - at, n))
+      assert.strictEqual(offsets[at], 0)
+      assert.strictEqual(new Set(offsets).size, n, "one place each, n " + n)
+      assert.strictEqual(Math.min(...offsets) + Math.floor(n / 2), 0)
+      assert.strictEqual(Math.max(...offsets), n - 1 - Math.floor(n / 2))
+      // The next one along is the first on the right, the one before the first on the left.
+      if (n > 2) {
+        assert.strictEqual(offsets[(at + 1) % n], 1)
+        assert.strictEqual(offsets[(at + n - 1) % n], -1)
+      }
+    }
+  }
+  assert.deepStrictEqual([0, 1].map(i => D.ringOffset(i - 0, 2)), [0, -1])
+  assert.deepStrictEqual([0, 1, 2].map(i => D.ringOffset(i - 2, 3)), [1, -1, 0])
+  assert.strictEqual(D.ringOffset(0, 0), 0)
 }
 
 console.log("drift: ok")

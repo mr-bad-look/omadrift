@@ -333,11 +333,68 @@ function photoList(index) {
     out.push({ name: p.name, file: p.file,
                thumb: typeof p.thumb === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/.test(p.thumb) ? p.thumb : "",
                group: typeof p.group === "string" && PLAIN_NAME.test(p.group) ? p.group : "",
+               category: typeof p.category === "string" && PLAIN_NAME.test(p.category) ? p.category : "",
                title: (typeof p.title === "string" && p.title ? p.title : p.name).slice(0, 60),
                fit: p.fit === "whole" ? "whole" : "fill",
                credit: typeof p.credit === "string" ? p.credit.slice(0, 400) : "" })
   }
   return out
+}
+
+// The picker's categories, in the order its ribbon shows them. "all" holds
+// every picture; each of the others holds the pictures categoryOf puts there.
+// A new one (a feed, say) is a line here and a rule in categoryOf.
+var CATEGORIES = [
+  { key: "all", label: "All", about: "Everything" },
+  { key: "drift", label: "Drift", about: "Images the view drifts across, and the glow of their colours" },
+  { key: "space", label: "Space", about: "Stills from the Roman, Hubble and Webb telescopes" },
+  { key: "spaceflight", label: "Spaceflight", about: "Stills of spaceflight, the Earth and the planets" },
+  { key: "aerospace", label: "Aerospace", about: "Stills of aircraft" }
+]
+// Where each group of stills (photos/index.json) belongs.
+var GROUP_CATEGORY = { roman: "space", hubble: "space", webb: "space", classic: "spaceflight", aerospace: "aerospace" }
+
+// The category of one of the picker's pictures, by what it is (`kind`:
+// "drift", "glow", "photo", "wallpaper"). A still goes by its own `category`
+// where its index names one of CATEGORIES, else by its group; a group not
+// known here is taken for a space picture, as most of them are, so that it
+// shows somewhere besides "All". The usual wallpaper is nobody's: "" keeps it
+// to "All".
+function categoryOf(kind, group, category) {
+  if (kind === "drift" || kind === "glow") return "drift"
+  if (kind !== "photo") return ""
+  for (var i = 1; i < CATEGORIES.length; i++) if (CATEGORIES[i].key === category) return category
+  return Object.prototype.hasOwnProperty.call(GROUP_CATEGORY, group) ? GROUP_CATEGORY[group] : "space"
+}
+
+// The ribbon: the categories that hold a picture, each with how many, "All"
+// first and always. `entries` carry a `category`.
+function categoryList(entries) {
+  var list = Array.isArray(entries) ? entries : []
+  var out = []
+  for (var i = 0; i < CATEGORIES.length; i++) {
+    var c = CATEGORIES[i], n = 0
+    for (var j = 0; j < list.length; j++) if (c.key === "all" || (list[j] && list[j].category === c.key)) n++
+    if (n > 0 || c.key === "all") out.push({ key: c.key, label: c.label, about: c.about, count: n })
+  }
+  return out
+}
+
+// The entries a category shows, in their own order.
+function inCategory(entries, key) {
+  var list = Array.isArray(entries) ? entries : []
+  if (key === "all" || !key) return list
+  return list.filter(function(e) { return e && e.category === key })
+}
+
+// How far a card sits from the one in the middle, going round the row: `d`
+// is its place less the middle's, `n` how many there are. The row has no
+// ends: as many cards sit to the left as to the right, give or take one,
+// however few there are.
+function ringOffset(d, n) {
+  if (!(n > 0)) return 0
+  var half = Math.floor(n / 2)
+  return ((d + half) % n + n) % n - half
 }
 
 // The images Omadrift knows by name, from images/index.json beside the
@@ -691,7 +748,8 @@ function spanPicture(bounds, rect, pw, ph, whole) { return wallToScreen(rect, wa
 function spanBox(bounds, rect) { return wallToScreen(rect, bounds) }
 
 if (typeof module !== "undefined") {
-  module.exports = { spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
+  module.exports = { CATEGORIES: CATEGORIES, GROUP_CATEGORY: GROUP_CATEGORY, categoryOf: categoryOf, categoryList: categoryList, inCategory: inCategory, ringOffset: ringOffset,
+                     spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
                      imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
                      driftScreens: driftScreens, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
