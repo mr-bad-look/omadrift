@@ -126,7 +126,8 @@ The same rules, with these differences:
 
 Tested on one AMD laptop (Radeon 890M, 2880 × 1920 at 120 Hz) and briefly on Intel Arc.
 Not tested on Nvidia or on other Hyprland setups. The picker and the per-screen choices
-have only been tried with simulated screens, never on two real ones.
+have only been tried with simulated screens, never on two real ones. A drifting image
+across screens the same: two simulated screens at a time, none of them rotated.
 
 ## What it costs to run
 
