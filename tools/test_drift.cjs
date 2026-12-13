@@ -458,6 +458,25 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { speed: 4, zoom: 1 } } }, two), two, "a speed of its own is not a picture of its own")
   assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { photo: "b" } } }, two), [], "one left is none")
   assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { show: "glow" } } }, ["eDP-1", "DP-1", "DP-2"]), ["eDP-1", "DP-2"])
+  // Switched on from the picker, every screen shares the picture: none keeps
+  // a picture of its own, nor the settings the sharing screens have in common.
+  {
+    const mixed = { show: "drift", image: "gum31", zoom: 0.5, wall: { "DP-1": { x: 5 } },
+                    monitors: { "DP-1": { show: "photo", photo: "b", zoom: 1, blacks: 0.6 }, "DP-2": { image: "cosmic-cliffs", source: "/x.dzi", speed: 4, depth: 0, quality: "full" } } }
+    const on = D.withSpan(mixed, two, true)
+    assert.deepStrictEqual(on, { show: "drift", image: "gum31", zoom: 0.5, wall: { "DP-1": { x: 5 } }, span: true, monitors: { "DP-1": { blacks: 0.6 } } })
+    assert.deepStrictEqual(D.spanMembers(on, two), two)
+    assert.deepStrictEqual(D.spanMembers(on, ["eDP-1", "DP-1", "DP-2"]), ["eDP-1", "DP-1", "DP-2"], "one that is away joins when it is back")
+    assert.strictEqual(mixed.monitors["DP-1"].photo, "b", "the settings given are left as they were")
+    const off = D.withSpan(Object.assign({}, mixed, { span: true }), two, false)
+    assert.strictEqual(off.span, false)
+    assert.deepStrictEqual(off.monitors, mixed.monitors, "switched off, the screens keep what they have")
+    assert.deepStrictEqual(D.withSpan({ show: "photo", photo: "a" }, two, true), { show: "photo", photo: "a", span: true })
+    // Settings in the earlier form come out in the per-screen one, as with any change.
+    assert.deepStrictEqual(D.withSpan({ screens: ["eDP-1"], elsewhere: "glow" }, two, true), { show: "drift", span: true })
+    // Written by hand, a screen's own picture with span on still leaves it out.
+    assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { photo: "b" } } }, ["eDP-1", "DP-1", "DP-2"]), ["eDP-1", "DP-2"])
+  }
   assert.deepStrictEqual(D.spanMembers({ span: true }, ["eDP-1"]), [])
   assert.deepStrictEqual(D.spanMembers({ span: true, screens: ["DP-1"], elsewhere: "photo" }, two), [], "earlier settings: the screen left to a still has a picture of its own")
   assert.deepStrictEqual(D.spanMembers({ span: true, screens: ["DP-1"] }, two), [], "earlier settings: the other screen was left to the wallpaper")

@@ -49,7 +49,7 @@ Item {
     selectShown(true)
     opened = true
   }
-  function close() { opened = false }
+  function close() { endArrange(); opened = false }
   onOpenedChanged: if (!opened) endArrange()
   // Closed from inside: the shell is told, so it forgets the picker is open.
   function dismiss() {
@@ -83,11 +83,13 @@ Item {
   // Picking a screen puts what it shows in the middle, unless a picture has
   // been paged to already: that one stays, ready to be shown there.
   function pickScreen(name) {
+    if (together) { remind(); return }
     target = target === name || screenNames.length < 2 ? "" : name
     followTarget()
   }
   function nextScreen(step) {
     if (screenNames.length < 2) return
+    if (together) { remind(); return }
     var all = [""].concat(screenNames)
     target = all[(all.indexOf(target) + step + all.length) % all.length]
     followTarget()
@@ -99,11 +101,21 @@ Item {
   // screens share one picture (the members) and the box around those.
   readonly property bool spanOn: settings.installed && settings.config.span === true
   readonly property var wall: service ? service.wallNow : ({ members: [], rects: ({}), bounds: null })
+  // Switched on, no screen keeps a picture of its own (Drift.withSpan): all
+  // of them share the one.
   function toggleSpan() {
     if (screenNames.length < 2) return
     if (spanOn) endArrange()
-    settings.change("", { span: !spanOn }, screenNames)
+    settings.write(Drift.withSpan(settings.fresh(), screenNames, !spanOn))
   }
+  // While one picture goes across the screens a choice is for all of them:
+  // no screen can be picked to be set on its own, which would take it out of
+  // the picture. A try at it lights the line that says so.
+  readonly property bool together: spanOn && screenNames.length > 1
+  onTogetherChanged: if (together && target !== "") { target = ""; followTarget() }
+  property bool reminding: false
+  function remind() { reminding = true; remindOver.restart() }
+  Timer { id: remindOver; interval: 2200; onTriggered: root.reminding = false }
   function boxAround(names) {
     var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
     for (var name of names) {
@@ -173,6 +185,11 @@ Item {
   // they are changed (the service's tryWall) and saved when a drag ends or
   // the keys rest. `trial` is the arrangement being tried, for every screen.
   property bool arranging: false
+  // The service holds every drift still meanwhile, and draws the alignment
+  // guide on the spanned screens while `guide` is on (g).
+  property bool guide: false
+  onArrangingChanged: { if (!arranging) guide = false; if (service) service.arranging = arranging }
+  onGuideChanged: if (service) service.guide = arranging && guide
   property string moving: ""
   property var trial: null
   property rect viewBox: Qt.rect(0, 0, 1, 1)
@@ -251,7 +268,7 @@ Item {
   Timer { id: saveSoon; interval: 350; onTriggered: root.saveTrial() }
   // The saved arrangement has reached the service by now: stop trying.
   Timer { id: stopTrying; interval: 900; onTriggered: if (!root.arranging && root.service) root.service.tryWall(null) }
-  readonly property string arrangeHint: "Drag a screen · wheel resizes · Tab screen · arrows nudge (Shift 10) · + − size (Shift more) · 0 reset · Esc done"
+  readonly property string arrangeHint: "Drag (Shift: no snap) · wheel or + − resizes · arrows nudge (Shift 10) · Tab screen · g guide · 0 reset · Esc done"
 
   // ---------- Pictures ----------
 
@@ -401,7 +418,7 @@ Item {
       { value: "on", label: "Drift on", tip: "Omadrift on or off for every screen. Off shows the usual wallpaper. (o)" },
       { value: "behindWindows", label: "Behind windows", tip: "Keep drifting under tiled windows too; costs a redraw every frame there. (w)" } ]
     if (screenNames.length > 1) switches.push({ value: "span", label: "Span screens",
-      tip: "One picture, still or drifting, across the screens that share a choice, each showing its part of it. (s)" })
+      tip: "One picture, still or drifting, across all the screens, each showing its part of it; they are then set together. (s)" })
     if (screenNames.length > 1 && spanOn) switches.push({ value: "arrange", label: "Arrange",
       tip: "Move and resize the screens until the picture lines up across their edges. (r)" })
     return [
@@ -579,6 +596,7 @@ Item {
     else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) resize(moving, much)
     else if (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore) resize(moving, -much)
     else if (event.key === Qt.Key_0) resetArrange()
+    else if (plain && text === "g") guide = !guide
     else if (plain && /^[1-9]$/.test(text) && Number(text) <= screenNames.length) moving = screenNames[Number(text) - 1]
     else event.accepted = false
   }
@@ -603,7 +621,7 @@ Item {
     else if (plain && text === "w") settings.set({ behindWindows: !settings.behindWindows })
     else if (plain && text === "s" && screenNames.length > 1) toggleSpan()
     else if (plain && text === "r" && screenNames.length > 1 && spanOn) startArrange()
-    else if (plain && text === "a") { target = ""; followTarget() }
+    else if (plain && text === "a") { if (!together) { target = ""; followTarget() } }
     else if (plain && /^[1-9]$/.test(text) && Number(text) <= screenNames.length) pickScreen(screenNames[Number(text) - 1])
     else event.accepted = false
   }
@@ -626,7 +644,7 @@ Item {
     }
     if (zone === -1 && categoryNow) return categoryTip(categoryNow) + " ←→ category · ↓ pictures"
     return "←→ pictures · Enter apply" + (categories.length > 1 ? " · ↑ category" : "")
-      + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · Esc close"
+      + (screenNames.length > 1 && !together ? " · Tab screen" : "") + " · ↓ settings · Esc close"
   }
 
   OverlayWindow {
@@ -1054,6 +1072,9 @@ Item {
                   readonly property var scene: modelData
                   readonly property bool picked: root.target === scene.name
                   readonly property bool included: root.target === "" || picked
+                  // One picture across the screens: they are set together,
+                  // and stand edge to edge, each marked as picked.
+                  readonly property bool joined: root.together
                   // What it would show: the picture in the middle when this
                   // screen is one the choice is for, else what it shows now.
                   readonly property string shownKey: root.keyOf(scene)
@@ -1068,8 +1089,8 @@ Item {
                     && !!showing && (showing.kind === "photo" || showing.kind === "drift")
                   x: desk.inset + Math.round((place.x - desk.bounds.x) * desk.ratio)
                   y: Math.round((place.y - desk.bounds.y) * desk.ratio)
-                  width: Math.round(place.width * desk.ratio) - window.u(4)
-                  height: Math.round(place.height * desk.ratio) - window.u(4)
+                  width: Math.round(place.width * desk.ratio) - (joined ? 0 : window.u(4))
+                  height: Math.round(place.height * desk.ratio) - (joined ? 0 : window.u(4))
 
                   Rectangle {
                     id: glass
@@ -1106,8 +1127,8 @@ Item {
                     anchors.fill: parent
                     color: "transparent"
                     radius: glass.radius
-                    border.width: mini.picked ? 2 : 1
-                    border.color: mini.picked ? Commons.Color.accent
+                    border.width: mini.picked || mini.joined ? 2 : 1
+                    border.color: mini.picked || mini.joined ? Commons.Color.accent
                       : Util.alpha(root.foreground, miniMouse.containsMouse ? 0.6 : 0.28)
                   }
                   // The change waiting to be applied: what the miniature
@@ -1134,7 +1155,7 @@ Item {
                     id: miniMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    cursorShape: root.scenes.length > 1 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    cursorShape: root.scenes.length > 1 && !mini.joined ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.pickScreen(mini.scene.name)
                   }
                   Text {
@@ -1143,7 +1164,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     textFormat: Text.PlainText
                     text: mini.scene.name + " · " + (settings.on ? (mini.showing ? mini.showing.title : "") : "off")
-                    color: mini.picked ? root.foreground : root.dim
+                    color: mini.picked || mini.joined ? root.foreground : root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
                     elide: Text.ElideRight
@@ -1155,7 +1176,7 @@ Item {
               Text {
                 anchors { left: parent.left; top: parent.top }
                 textFormat: Text.PlainText
-                text: root.scenes.length < 2 ? "This screen" : root.target === "" ? "All screens" : "Only " + root.target
+                text: root.scenes.length < 2 ? "This screen" : root.together ? "All screens, as one" : root.target === "" ? "All screens" : "Only " + root.target
                 color: root.foreground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.body
@@ -1168,11 +1189,10 @@ Item {
                 wrapMode: Text.WordWrap
                 textFormat: Text.PlainText
                 text: !root.spanOn ? (root.target === "" ? "Click a screen to set it on its own." : "Click it again for all.")
-                  : root.target !== "" ? "On its own it leaves the shared picture. Click it again for all."
-                  : root.wall.members.length < 2 ? "No screens share a picture now."
-                  : root.spanEntry === null ? "The soft glow is each screen's own."
-                  : "One picture across them. Click a screen to set it on its own."
-                color: root.dim
+                  : (root.wall.members.length < 2 ? "A screen has a picture of its own: apply one to share it."
+                     : root.spanEntry === null ? "The soft glow is each screen's own."
+                     : "One picture across them.") + " To set one screen, turn Span screens off."
+                color: root.reminding ? Commons.Color.accent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
               }
@@ -1314,7 +1334,8 @@ Item {
               Text {
                 anchors { left: arrangeTitle.right; leftMargin: window.u(12); right: parent.right; baseline: arrangeTitle.baseline }
                 textFormat: Text.PlainText
-                text: root.spanEntry ? "Watch the picture where the screens meet, and move or resize a screen until it lines up."
+                text: root.guide ? "One pattern across the screens: lines broken at an edge mean a wrong place, unequal squares a wrong size."
+                  : root.spanEntry ? "The picture holds still here. Move or resize a screen until it lines up where they meet; leave a gap for the bezels."
                   : root.wall.members.length < 2 ? "No screens share a picture now: show one on all screens to see it line up."
                   : "The soft glow has nothing to line up: show a picture on all screens."
                 color: root.dim
@@ -1463,6 +1484,16 @@ Item {
                 id: arrangeButtons
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                 spacing: window.u(6)
+                Button {
+                  text: "Guide"
+                  bordered: true
+                  selected: root.guide
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  fontSize: Style.font.bodySmall
+                  horizontalPadding: Style.spacing.md
+                  onClicked: root.guide = !root.guide
+                }
                 Button {
                   text: "Reset"
                   bordered: true

@@ -295,7 +295,15 @@ Item {
   // Held still: for now (drift pause, until the shell restarts) or for good
   // ("paused": true in the settings).
   property bool paused: false
-  readonly property bool held: paused || config.paused === true
+  readonly property bool held: paused || config.paused === true || arranging
+
+  // The picker's Arrange is open: every drift rests meanwhile, so that the
+  // picture can be judged where the screens meet, and goes on from where it
+  // was after. With `guide`, the spanned screens draw the alignment guide
+  // over their pictures (WallGuide). Both are the picker's to set and clear.
+  property bool arranging: false
+  property bool guide: false
+  onArrangingChanged: if (!arranging) guide = false
 
   // The stock video wallpaper (OWE), if there is one, keeps decoding under
   // the drift where nobody can see it. Pause it while a drift panel shows,
@@ -467,7 +475,7 @@ Item {
       out.share = root.share
       out.images = root.images.map(function(i) { return { name: i.name, title: i.title, telescope: i.telescope, here: i.here, layers: i.layers } })
       // One picture across several screens: who shares it and the box it fills.
-      out.span = { on: root.config.span === true, members: root.wallNow.members, bounds: root.wallNow.bounds, trying: root.wallDraft !== null,
+      out.span = { on: root.config.span === true, members: root.wallNow.members, bounds: root.wallNow.bounds, trying: root.wallDraft !== null, arranging: root.arranging, guide: root.guide,
                    decode: [root.spanDecode.width, root.spanDecode.height] }
       // A drifting image across them: the sharpest screen and its zoom, the
       // box in its level's pixels, and the one clock.
@@ -1277,6 +1285,8 @@ Item {
             textureSize: Qt.size(panel.screenW, panel.screenH)
             onScheduledUpdateCompleted: root.copyTaken()
           }
+
+          WallGuide { name: scene.name; dpr: scene.modelData.devicePixelRatio }
         }
       }
 
@@ -1387,9 +1397,33 @@ Item {
             decode: still.decode
             onSettled: function(ok) { still.landed(1, ok) }
           }
+
+          WallGuide { name: scene.name; dpr: scene.modelData.devicePixelRatio }
         }
       }
     }
+  }
+
+  // The alignment guide (guide.frag) over a screen's picture while the picker
+  // asks for it: one pattern of squares, slanted lines and circles laid out
+  // on the wall, of which each spanned screen draws the part under it. It
+  // follows an arrangement being tried as the picture does.
+  component WallGuide: ShaderEffect {
+    property string name: ""
+    property real dpr: 1
+    readonly property var place: root.wallNow.rects[name] || null
+    readonly property var around: root.wallNow.bounds
+    anchors.fill: parent
+    z: 100
+    visible: root.guide && place !== null && place.member === true && !!around
+    property vector4d rect: place ? Qt.vector4d(place.x, place.y, place.width, place.height) : Qt.vector4d(0, 0, 1, 1)
+    property vector4d box: around ? Qt.vector4d(around.x, around.y, around.width, around.height) : Qt.vector4d(0, 0, 1, 1)
+    // This screen's device pixels to a wall unit.
+    property real px: (dpr > 0 ? dpr : 1) / (place && place.scale > 0 ? place.scale : 1)
+    // The squares' side, in wall units.
+    property real cell: 80
+    fragmentShader: Qt.resolvedUrl("guide.frag.qsb")
+    onLogChanged: if (log) console.warn("omadrift guide shader: " + log)
   }
 
   // A still picture filling its window: a photo cropped to fit, decoded at the

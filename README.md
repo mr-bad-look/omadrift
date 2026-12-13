@@ -44,7 +44,8 @@ yours to sort out (see the [licence](LICENSE)).
   picture: one camera for all of them, so a star leaves one screen and arrives on the
   next. "Arrange" lets you move and resize the screens in a small panel, with the real
   screens following, until the picture lines up across their edges (the bezels, a size
-  difference, a gap between them).
+  difference, a gap between them); a guide of lines drawn across all of them shows where
+  it doesn't. While spanning, a choice is for every screen.
 - Comes with 48 stills besides the drifting images: Roman, Hubble and Webb pictures,
   spaceflight photographs and a few aircraft. Each keeps its publisher's credit, listed
   in [photos/CREDITS.md](photos/CREDITS.md).

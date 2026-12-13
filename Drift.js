@@ -589,6 +589,26 @@ function spanMembers(config, connected) {
   return members.length > 1 ? members : []
 }
 
+// The settings with spanning switched on or off. Switched on, no screen
+// keeps a picture of its own, so every screen is one of those sharing the
+// picture; nor a speed, zoom, depth or quality of its own, which the screens
+// sharing a picture have in common. A black level of its own it keeps: that
+// is still each screen's.
+var SPAN_SHARED = ["speed", "zoom", "depth", "quality"]
+function withSpan(config, connected, on) {
+  var next = migrated(config, connected), out = {}, monitors = {}
+  for (var k in next) if (k !== "monitors") out[k] = next[k]
+  out.span = on === true
+  var before = record(next.monitors)
+  for (var name in before) {
+    var own = Object.assign({}, record(before[name]))
+    if (on === true) OWN_PICTURE.concat(SPAN_SHARED).forEach(function(key) { delete own[key] })
+    if (Object.keys(own).length > 0) monitors[name] = own
+  }
+  if (Object.keys(monitors).length > 0) out.monitors = monitors
+  return out
+}
+
 // Which side of screen p screen q sits against in the compositor's
 // arrangement ("left", "right", "above", "below"), or "" when they share no
 // edge. Corners that only meet don't count.
@@ -931,7 +951,7 @@ if (typeof module !== "undefined") {
   module.exports = { spanDrift: spanDrift, spanMargin: spanMargin, spanKey: spanKey, MARGIN: MARGIN, DEPTH_MOST: DEPTH_MOST, SPAN_UPSCALE: SPAN_UPSCALE,
                      clockAdvance: clockAdvance, clockRead: clockRead, clockFollow: clockFollow,
                       CATEGORIES: CATEGORIES, GROUP_CATEGORY: GROUP_CATEGORY, categoryOf: categoryOf, categoryList: categoryList, inCategory: inCategory, ringOffset: ringOffset,
-                     spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
+                     spanMembers: spanMembers, withSpan: withSpan, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallAdjusted: wallAdjusted, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
                      imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
                      driftScreens: driftScreens, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,

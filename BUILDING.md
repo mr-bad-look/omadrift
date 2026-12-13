@@ -98,7 +98,7 @@ The compiled shaders (`*.qsb`) are committed so that nothing is built on install
 changing a `.frag` or `.vert`:
 
 ```bash
-for s in drift prep occupancy; do /usr/lib/qt6/bin/qsb --qt6 -o $s.frag.qsb $s.frag; done
+for s in drift prep occupancy guide; do /usr/lib/qt6/bin/qsb --qt6 -o $s.frag.qsb $s.frag; done
 /usr/lib/qt6/bin/qsb --qt6 -b -o drift.vert.qsb drift.vert
 ```
 

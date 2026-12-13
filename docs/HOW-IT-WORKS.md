@@ -294,17 +294,23 @@ opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key bind
   question), and the line at the bottom says what the choice under the cursor does.
 
 With more than one screen there are two more switches. **Span screens** (`s`) shows one
-picture, a still or a drifting image, across the screens that share a choice, and the
-miniatures then sit as the screens do on the wall (see "One picture across several
-screens" below), each showing its part: of a drifting image, the part it has in view
-now.
+picture, a still or a drifting image, across all the screens, and the miniatures then
+sit as the screens do on the wall (see "One picture across several screens" below), each
+showing its part: of a drifting image, the part it has in view now. Switching it on in
+the picker takes away any picture a screen had of its own, and while it is on a choice
+is for every screen: none can be picked to be set alone, which would take it out of the
+picture. (A screen given its own picture in the settings file by hand is still left out.)
 **Arrange** (`r`) is there while spanning is on: the cards and the settings go away and
 a small panel in the middle of the screen shows the wall, so the screen's own edges stay
 in view. Drag a screen to move it (it comes to rest against a neighbour's edge or level
 with it; hold Shift to move it freely), and turn the wheel over it to resize it about
 its centre. By keyboard, Tab or a screen's number picks one, the arrows move it one
 wall unit (ten with Shift), `+` and `-` resize it by a thousandth (a hundredth with
-Shift), and `0` or Reset puts every screen back where it sits by default. The real
+Shift), and `0` or Reset puts every screen back where it sits by default. Every drift
+holds still while the panel is open, and `g` or Guide draws one pattern over the spanned
+screens' pictures, laid out on the wall: a grid of squares, slanted lines and circles.
+Where a screen is placed wrong the lines break at its edge, and where its size is wrong
+its squares are not the size of its neighbour's. The real
 screens follow as you go; the settings file is written when a drag ends or the keys
 rest. Esc, Enter, Done or a click outside the panel goes back to the picker.
 
