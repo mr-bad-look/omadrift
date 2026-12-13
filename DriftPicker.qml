@@ -60,12 +60,17 @@ Item {
     for (var s of targetScenes) if (s.show === "drift") return s
     return targetScenes.length > 0 ? targetScenes[0] : null
   }
-  function pickScreen(name) { target = target === name || screenNames.length < 2 ? "" : name; selectShown() }
+  // Picking a screen puts what it shows in the middle, unless a picture has
+  // been paged to already: that one stays, ready to be shown there.
+  function pickScreen(name) {
+    target = target === name || screenNames.length < 2 ? "" : name
+    if (!browsing) selectShown()
+  }
   function nextScreen(step) {
     if (screenNames.length < 2) return
     var all = [""].concat(screenNames)
     target = all[(all.indexOf(target) + step + all.length) % all.length]
-    selectShown()
+    if (!browsing) selectShown()
   }
 
   // ---------- Pictures ----------
@@ -143,7 +148,12 @@ Item {
   function show(e) {
     if (!e || !e.here) return
     var patch = { enabled: true }
-    if (e.kind === "drift") { patch.show = "drift"; patch.image = e.name; patch.zoom = e.zoom }
+    if (e.kind === "drift") {
+      patch.show = "drift"
+      patch.image = e.name
+      // An image new to a screen starts at its own zoom; one already there keeps the zoom it has.
+      for (var s of targetScenes) if (s.plan.image !== e.name || s.plan.source !== "") patch.zoom = e.zoom
+    }
     else if (e.kind === "photo") { patch.show = "photo"; patch.photo = e.name }
     else patch.show = e.kind
     settings.change(target, patch, screenNames)
@@ -306,7 +316,7 @@ Item {
     else if (event.key === Qt.Key_End) { zone = 0; at = Math.max(0, entries.length - 1); browsing = true }
     else if (plain && text === "o") settings.toggle()
     else if (plain && text === "w") settings.set({ behindWindows: !settings.behindWindows })
-    else if (plain && text === "a") { target = ""; selectShown() }
+    else if (plain && text === "a") { target = ""; if (!browsing) selectShown() }
     else if (plain && /^[1-9]$/.test(text) && Number(text) <= screenNames.length) pickScreen(screenNames[Number(text) - 1])
     else event.accepted = false
   }
@@ -348,6 +358,26 @@ Item {
       height: layout.height
       focus: true
       Keys.onPressed: function(event) { root.key(event) }
+      // Some compositors drop the picker's hold on the keyboard when another
+      // screen's background is replaced under it. Ask for it again.
+      onActiveFocusChanged: if (!activeFocus && root.opened) regain.restart()
+      Timer {
+        id: regain
+        interval: 80
+        onTriggered: {
+          if (!root.opened || stage.activeFocus) return
+          window.shownKeyboardFocus = WlrKeyboardFocus.None
+          again.restart()
+        }
+      }
+      Timer {
+        id: again
+        interval: 80
+        onTriggered: {
+          window.shownKeyboardFocus = WlrKeyboardFocus.Exclusive
+          stage.forceActiveFocus()
+        }
+      }
       Component.onCompleted: forceActiveFocus()
       Connections { target: root; function onOpenedChanged() { if (root.opened) stage.forceActiveFocus() } }
 

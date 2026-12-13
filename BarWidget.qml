@@ -1,12 +1,11 @@
 import QtQuick
-import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
 // The bar button: left-click turns the drift on or off, right-click opens the
 // picker (what each screen shows, and speed, depth, zoom, blacks, quality).
-// The picker also opens with `omarchy-shell shell toggle mr-bad-look.omadrift`,
-// for a key binding, whether or not this button is on the bar.
+// The picker also opens with `omarchy-shell omadrift.menu toggle`, for a key
+// binding, whether or not this button is on the bar.
 BarWidget {
   id: root
   moduleName: "mr-bad-look.omadrift"
@@ -21,14 +20,6 @@ BarWidget {
   function picker(action) {
     var shell = root.bar ? root.bar.shell : null
     if (shell && typeof shell[action] === "function") shell[action](root.moduleName, "{}")
-  }
-
-  // The name the menu had before the picker; key bindings may still use it.
-  IpcHandler {
-    target: "omadrift.menu"
-    function toggle(): void { root.picker("toggle") }
-    function open(): void { root.picker("summon") }
-    function close(): void { root.picker("hide") }
   }
 
   WidgetButton {

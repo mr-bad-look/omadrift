@@ -254,6 +254,18 @@ Item {
   }
 
 
+  // The picker, by the name the menu it replaced had: key bindings made for
+  // the menu (`omarchy-shell omadrift.menu toggle`) still open it.
+  function picker(action) {
+    if (root.shell && typeof root.shell[action] === "function") root.shell[action]("mr-bad-look.omadrift", "{}")
+  }
+  ShellIpc {
+    target: "omadrift.menu"
+    function toggle(): void { root.picker("toggle") }
+    function open(): void { root.picker("summon") }
+    function close(): void { root.picker("hide") }
+  }
+
   ShellIpc {
     target: "omadrift"
 
