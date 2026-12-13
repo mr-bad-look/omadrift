@@ -277,16 +277,19 @@ opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key bind
   "Usual wallpaper" (which only "All" holds). Left and Right page through them, Home and
   End go to the first and the last, and the row has no ends: the picture in the middle
   has as many on its left as on its right. A drifting image whose tiles are not on the
-  machine says so and gives its `setup` command.
+  machine says so and gives its `setup` command. A picture paged to is only a preview:
+  the plate under it says so and holds the **Apply** button, which names the screens it
+  is for ("Apply to every screen", "Apply to DP-1"). Enter and a click on the middle
+  card do the same. With nothing waiting, the same line says where the picture shows.
 - **Every connected screen in miniature**, placed as the monitors are. A miniature shows
   what its screen shows now; once you page to another picture, the screens the choice is
-  for show that one instead, with a dot, until Enter. For a drifting image the miniature
-  is the part of the image in view (or, for one not yet shown, the middle at the zoom it
-  would start at), cut from the image's small copy. Click a screen, or press Tab or its
-  number, to make choices for that screen alone; again for all.
+  for show that one instead, tagged "preview", until it is applied. For a drifting image
+  the miniature is the part of the image in view (or, for one not yet shown, the middle
+  at the zoom it would start at), cut from the image's small copy. Click a screen, or
+  press Tab or its number, to make choices for that screen alone; again for all.
 - **The settings**: Speed, Depth, Zoom, Blacks, Quality, and the switches. Down from
   the pictures reaches them; a choice takes effect at once, for the picked screen or for
-  all. Choices that can't apply are greyed (Zoom beyond what the tiles or the screen
+  all, with no Apply (a line above them says so). Choices that can't apply are greyed (Zoom beyond what the tiles or the screen
   allow, Depth without layers, everything when nothing drifts on the screens in
   question), and the line at the bottom says what the choice under the cursor does.
 
@@ -305,8 +308,8 @@ Shift), and `0` or Reset puts every screen back where it sits by default. The re
 screens follow as you go; the settings file is written when a drag ends or the keys
 rest. Esc, Enter, Done or a click outside the panel goes back to the picker.
 
-Enter (or a click on the middle card) shows the picture and leaves the picker open; Esc
-or a click outside closes it. The picker reads what the screens are doing straight from
+Apply (or Enter, or a click on the middle card) shows the picture and leaves the picker
+open; Esc or a click outside closes it. The picker reads what the screens are doing straight from
 the service and edits only the settings file (`DriftState.qml`, `Drift.withSettings`).
 Without a settings file the service runs on its defaults, and the first change writes
 one. If another window of the shell comes or goes while the picker is open (a screen's

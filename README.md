@@ -33,7 +33,8 @@ yours to sort out (see the [licence](LICENSE)).
   pictures to page through, a ribbon above it to choose their category (Drift, Space,
   Spaceflight, Aerospace, or All), every connected screen in miniature showing what it
   would look like, and the settings (speed, depth, zoom, black level, quality) underneath.
-  Right-click the bar button to open it, or bind a key to
+  A picture you page to is a preview until you press Apply (or Enter); the settings take
+  effect at once. Right-click the bar button to open it, or bind a key to
   `omarchy-shell omadrift.menu toggle`.
 - Each screen can show something different: a drifting image, a still, a soft glow of
   the drift image's colours, or your usual wallpaper. Pick a screen in the picker to set

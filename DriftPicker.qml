@@ -15,7 +15,8 @@ import "Drift.js" as Drift
 // like with the picture in the middle, and the drift's settings.
 //
 // A choice goes to every screen, or to the one picked in the miniatures. A
-// picture is shown on Enter (or a click on it); a setting takes effect at once.
+// picture paged to is a preview until it is applied (the Apply button under
+// it, Enter, or a click on it); a setting takes effect at once.
 // Everything is written to ~/.config/omadrift/config.json, which the service
 // follows live.
 //
@@ -373,6 +374,10 @@ Item {
     for (var s of targetScenes) if (keyOf(s) !== entry.key) return false
     return true
   }
+  // The picture in the middle is not what the screens in question show: it
+  // waits to be applied. And what the button that does it says.
+  readonly property bool waiting: !!entry && entry.here === true && !shownAlready
+  readonly property string applyLabel: scenes.length < 2 ? "Apply" : target === "" ? "Apply to every screen" : "Apply to " + target
   function show(e) {
     if (!e || !e.here) return
     var patch = { enabled: true }
@@ -620,9 +625,8 @@ Item {
       return at.option.tip + (extra ? " " + extra : "")
     }
     if (zone === -1 && categoryNow) return categoryTip(categoryNow) + " ←→ category · ↓ pictures"
-    return "←→ pictures" + (categories.length > 1 ? " · ↑ PgUp PgDn category" : "") + " · Enter show"
-      + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · o on/off"
-      + (screenNames.length > 1 ? " · s span" + (spanOn ? " · r arrange" : "") : "") + " · Esc close"
+    return "←→ pictures · Enter apply" + (categories.length > 1 ? " · ↑ category" : "")
+      + (screenNames.length > 1 ? " · Tab screen" : "") + " · ↓ settings · Esc close"
   }
 
   OverlayWindow {
@@ -895,7 +899,7 @@ Item {
           id: caption
           visible: !root.arranging
           anchors.horizontalCenter: parent.horizontalCenter
-          width: Math.min(parent.width, Math.max(captionTitle.implicitWidth, captionLine.implicitWidth) + 2 * window.u(18))
+          width: Math.min(parent.width, Math.max(captionTitle.implicitWidth, captionLine.implicitWidth, captionState.implicitWidth) + 2 * window.u(18))
           height: captionColumn.height + 2 * window.u(7)
           color: Util.alpha(Commons.Color.popups.background, 0.82)
           radius: Style.cornerRadius
@@ -931,15 +935,73 @@ Item {
                 if (!e) return ""
                 if (!e.here) return "Not on this machine yet" + (e.download ? " (" + e.download + ")" : "") + ". In a terminal: "
                   + "~/.config/omarchy/plugins/mr-bad-look.omadrift/setup " + e.name
-                var where = root.target === "" ? (root.screenNames.length > 1 ? "every screen" : "") : root.target
-                var state = root.shownAlready ? (where ? "Showing on " + where : "Showing now") : "Enter to show" + (where ? " on " + where : "")
-                return e.line + (e.credit ? " · " + e.credit : "") + " · " + state
+                return e.line + (e.credit ? " · " + e.credit : "")
               }
               color: Commons.Color.imagePicker.text
               opacity: 0.85
               font.family: root.fontFamily
               font.pixelSize: Style.font.subtitle
               elide: Text.ElideMiddle
+            }
+            // Whether the screens show it: said plainly, with the button that
+            // applies it when they do not. The same height either way.
+            Item {
+              id: captionState
+              width: parent.width
+              height: applyButton.height + window.u(5)
+              implicitWidth: stateRow.width
+              readonly property string where: root.target === "" ? (root.screenNames.length > 1 ? "every screen" : "") : root.target
+
+              Row {
+                id: stateRow
+                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter; verticalCenterOffset: window.u(2) }
+                spacing: window.u(10)
+
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  visible: text !== ""
+                  textFormat: Text.PlainText
+                  text: !root.entry || !root.entry.here ? ""
+                    : root.waiting ? "Preview: not " + (captionState.where ? "on " + captionState.where : "showing") + " yet"
+                    : captionState.where ? "Showing on " + captionState.where : "Showing now"
+                  color: Commons.Color.imagePicker.text
+                  opacity: root.waiting ? 1 : 0.85
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.subtitle
+                  font.bold: root.waiting
+                }
+                // Enter does the same: the label says so.
+                Rectangle {
+                  id: applyButton
+                  anchors.verticalCenter: parent.verticalCenter
+                  visible: root.waiting
+                  // Out of the row's width when hidden, its height kept.
+                  width: visible ? applyText.implicitWidth + 2 * Style.spacing.md : 0
+                  height: Style.spacing.controlHeight
+                  radius: Style.cornerRadius
+                  color: applyMouse.pressed ? Qt.darker(Commons.Color.accent, 1.15)
+                    : applyMouse.containsMouse ? Qt.lighter(Commons.Color.accent, 1.12) : Commons.Color.accent
+                  scale: applyMouse.pressed ? 0.97 : 1
+
+                  Text {
+                    id: applyText
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: root.applyLabel + " · Enter"
+                    color: Commons.Color.background
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: true
+                  }
+                  MouseArea {
+                    id: applyMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { root.zone = 0; root.show(root.entry) }
+                  }
+                }
+              }
             }
           }
         }
@@ -1048,12 +1110,25 @@ Item {
                     border.color: mini.picked ? Commons.Color.accent
                       : Util.alpha(root.foreground, miniMouse.containsMouse ? 0.6 : 0.28)
                   }
-                  // The change waiting for Enter.
+                  // The change waiting to be applied: what the miniature
+                  // shows is a preview, and says so.
                   Rectangle {
                     visible: mini.pending !== null
-                    anchors { right: parent.right; top: parent.top; margins: window.u(5) }
-                    width: window.u(7); height: width; radius: width / 2
+                    anchors { right: parent.right; top: parent.top; margins: window.u(4) }
+                    width: previewTag.implicitWidth + window.u(8)
+                    height: previewTag.implicitHeight + window.u(2)
+                    radius: Style.cornerRadius > 0 ? window.u(3) : 0
                     color: Commons.Color.accent
+                    Text {
+                      id: previewTag
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "preview"
+                      color: Commons.Color.background
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
                   }
                   MouseArea {
                     id: miniMouse
@@ -1106,6 +1181,15 @@ Item {
             PanelSeparator { foreground: root.foreground }
 
             // The settings: two columns of rows, each a label and its choices.
+            // Unlike a picture, they need no Apply.
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Settings take effect at once, on " + (root.scenes.length < 2 ? "this screen" : root.target === "" ? "every screen" : root.target) + "."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
             Row {
               id: grid
               width: parent.width
