@@ -14,7 +14,8 @@ GUM31_ANGLES = (19, 44, 76, 101, 136, 163)
 
 class Files(unittest.TestCase):
     def test_every_file_in_the_repository_is_sound(self):
-        names = [f[:-5] for f in os.listdir(I.FOLDER) if f.endswith(".json")]
+        # index.json is the catalogue the picker reads, not an image's settings.
+        names = [f[:-5] for f in os.listdir(I.FOLDER) if f.endswith(".json") and f != "index.json"]
         self.assertIn("gum31", names)
         for name in names:
             self.assertIsInstance(I.load(name), dict, name)
