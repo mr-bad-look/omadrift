@@ -3,7 +3,9 @@
 A desktop background for [Omarchy](https://omarchy.org) that glides very slowly across
 the Nancy Grace Roman Space Telescope's 1.3-gigapixel image of the nebula Gum 31, with the
 foreground and background stars sliding past the nebula at rates set by their catalogued
-distances. It is a wallpaper, and every figure in it is an approximation.
+distances. A second image drifts the same way: the James Webb Space Telescope's "Cosmic
+Cliffs", the edge of the same cloud. It is a wallpaper, and every figure in it is an
+approximation.
 
 ![A stretch of the Gum 31 nebula as Omadrift shows it](preview.png)
 
@@ -23,6 +25,9 @@ yours to sort out (see the [licence](LICENSE)).
 - Loads only the tiles under the screen, so the 3.9 GB image is never decoded whole.
 - With depth on, 9,598 stars move against the nebula in seven layers, each at the rate
   perspective gives for its distance from us.
+- Drifts across Webb's Cosmic Cliffs too (14,575 × 8,441, a 59 MB download), where 77
+  stars move in seven layers. Fetch it with `setup cosmic-cliffs` and choose it in the
+  picker.
 - Stops when a window covers the desktop, and then costs nothing.
 - Has a picker, laid out like Omarchy's own for themes and backgrounds: a row of
   pictures to page through, every connected screen in miniature showing what it would
@@ -75,6 +80,24 @@ off, it is off; the picture is the point.
 - The figures the picker shows beside a choice (how much of the image is on screen, how
   dark the sky gets) are rough guides worked out from the settings.
 
+**Cosmic Cliffs**
+
+The same rules, with these differences:
+
+- The distance used is 7,600 light-years, the one ESA/Webb publishes for the picture.
+- Far fewer stars move: 77, of about 25,800 star shapes found. Gaia lists 400 stars in
+  the field; 240 have a distance good enough to give a rate, 31 of those are too slow to
+  bother moving, and 130 are kept still because they could not be lifted cleanly. Webb's
+  stars are broad, with long spikes, and many sit on uneven cloud or tangle with a
+  neighbour. Four of the 130 were held still by hand after looking at the result.
+- About 310 faint stars that sit inside a moving star's glow or on its spikes travel
+  with it, at its rate. Nothing was measured for them.
+- The sky behind a lifted star is filled by carrying its surroundings smoothly across
+  the hole, with grain copied from nearby. In a few places a faint trace of a spike, or
+  a patch a little too smooth, shows once the star has moved away.
+- The relief uses the same rule as Gum 31 (dark is nearer). For an infrared picture
+  that is even more of a guess.
+
 ## How it was made, and AI
 
 - The code was written entirely by AI coding assistants, directed and tested by
@@ -125,6 +148,14 @@ fetch the rest (about 890 MB more):
 ~/.config/omarchy/plugins/mr-bad-look.omadrift/setup --full
 ```
 
+For the second drifting image, Webb's Cosmic Cliffs (59 MB):
+
+```bash
+~/.config/omarchy/plugins/mr-bad-look.omadrift/setup cosmic-cliffs
+```
+
+`setup --check` says what is on the machine and fetches nothing.
+
 Omadrift changes nothing else on the machine. It does not edit your Hyprland or shell
 config: the one layer rule it needs is given to the running Hyprland each time the shell
 starts. Apart from `setup`, which you run yourself, it never uses the network.
@@ -153,6 +184,11 @@ To make the tiles from the original image, or to use another image, see
   Pagan (STScI), Robert Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA
   Goddard). The tiles in this project are a modified copy: stars have been cut out,
   moved and the sky behind them filled in.
+- **Image:** "Cosmic Cliffs" in the Carina Nebula (NIRCam), James Webb Space Telescope.
+  Credit: NASA, ESA, CSA, and STScI. It is ESA/Webb's copy
+  ([weic2205a](https://esawebb.org/images/weic2205a/)), used under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tiles are a modified
+  copy in the same way: stars cut out, moved, and the sky behind them filled in.
 - **Stills:** reduced copies of pictures published by NASA, STScI, ESA/Hubble, ESA/Webb
   and the U.S. Air Force. Every one is listed with its credit, its terms and its source
   page in [photos/CREDITS.md](photos/CREDITS.md), and the picker shows the credit beside
@@ -163,8 +199,8 @@ To make the tiles from the original image, or to use another image, see
 - **The idea** of moving stars by their catalogued distances comes from astronomers' own
   parallax tools, such as [starfield3d](https://github.com/km6am/starfield3d).
 
-This project is not affiliated with or endorsed by NASA, STScI, Caltech/IPAC, ESA, the
-U.S. Air Force or Omarchy, and none of the people who appear in the photographs endorse
+This project is not affiliated with or endorsed by NASA, STScI, Caltech/IPAC, ESA, CSA,
+the U.S. Air Force or Omarchy, and none of the people who appear in the photographs endorse
 it.
 
 ## Licence

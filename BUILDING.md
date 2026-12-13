@@ -53,6 +53,22 @@ tools/make-layers ~/Pictures/image.tif gum31
 Without the Gaia file, `make-layers` puts every star in one layer that floats in front.
 That looks like depth but is not measured, so say so if you share it.
 
+What the tools need to know about an image that is not in its pixels is in
+`images/<name>.json`: its title and credit, where it is published, the subject's distance
+in light-years (many images carry none), the lines its diffraction spikes lie on, and,
+under `detect`, any tuning for finding and lifting its stars. Every value left out keeps
+the built-in one, and the built-in ones are those Gum 31 was made with.
+`tools/image_settings.py` lists each value and what it does.
+
+Cosmic Cliffs is made the same way from ESA/Webb's `weic2205a.tif`, under the name
+`cosmic-cliffs`. Its settings ask for two things Gum 31 does not use. Webb's stars are
+broad and structured, so each one's footprint is measured on the picture itself
+(`"footprint": "settled"`), and a star is lifted only where that can be done cleanly.
+And what a star leaves behind is filled by carrying its surroundings smoothly across the
+hole (`"fill": "smooth"`), since copied sky texture shows over bright cloud. Its `check`
+looks at fainter stars (G 16 to 19), because the brighter ones are saturated discs. A
+full run takes about five minutes.
+
 ## Another image
 
 Give it another name and point the settings at it:
@@ -97,13 +113,25 @@ and their checksums to `tiles/gum31.sha256`. Commit the checksums, then upload t
 archives to the release named in `setup` (`tiles-gum31-1`). `setup` unpacks a download
 only if it matches the committed checksum.
 
+An image small enough to fetch in one go is packed whole:
+
+```bash
+tools/pack-tiles --whole cosmic-cliffs
+```
+
+writes `omadrift-cosmic-cliffs.tar` (59 MB) for the release `tiles-cosmic-cliffs-1`.
+`images/index.json` is the list `setup` and the picker read: for each drifting image its
+release, its archives and the room it needs. `tools/make-thumb <name>` makes the picture
+the picker shows for it.
+
 ```bash
 tools/make-photos
 ```
 
-fetches the pictures listed in `photos/sources.json` (from STScI, about 250 MB), shrinks
-each to 3840 pixels wide, and writes `omadrift-photos-1.tar` (23 MB) with its checksum in
-`tiles/photos.sha256`. It goes in the same release.
+fetches the pictures listed in `photos/sources.json` from their publishers (about 950 MB in
+all), shrinks each to 3840 pixels wide with a smaller copy for the picker, and writes
+`omadrift-photos-2.tar` (97 MB) with its checksum in `tiles/photos.sha256`, and
+`photos/CREDITS.md`. The archive goes in its own release, `photos-2`.
 
 ## What it costs
 
