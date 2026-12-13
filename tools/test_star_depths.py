@@ -58,6 +58,59 @@ class Anchor(unittest.TestCase):
         self.assertRaises(ValueError, S.anchor_from, self.avm(0))
 
 
+    def test_settings_give_the_distance_where_the_image_has_none(self):
+        # No image is read when the settings say how far: 7,600 light-years.
+        self.assertAlmostEqual(S.anchor_pc("/no/such/image.tif", {"distance_ly": 7600}), 7600 / 3.26156)
+
+    def test_gum31s_settings_give_what_its_image_does(self):
+        # Exactly, not nearly: the bands' rates are worked out from it.
+        self.assertEqual(S.anchor_pc("/no/such/image.tif", {"distance_ly": 7500}), S.anchor_from(self.avm(7500)))
+
+
+class Avm(unittest.TestCase):
+    ELEMENTS = """<rdf:Description>
+      <avm:Spatial.ReferenceValue><rdf:Seq><rdf:li>159.2126</rdf:li><rdf:li>-58.6200</rdf:li></rdf:Seq></avm:Spatial.ReferenceValue>
+      <avm:Spatial.ReferenceDimension><rdf:Seq><rdf:li>14575.0</rdf:li><rdf:li>8441.0</rdf:li></rdf:Seq></avm:Spatial.ReferenceDimension>
+      <avm:Spatial.ReferencePixel><rdf:Seq><rdf:li>7299.61</rdf:li><rdf:li>4191.47</rdf:li></rdf:Seq></avm:Spatial.ReferencePixel>
+      <avm:Spatial.Scale><rdf:Seq><rdf:li>-8.33367e-06</rdf:li><rdf:li>8.33367e-06</rdf:li></rdf:Seq></avm:Spatial.Scale>
+      %s
+    </rdf:Description>"""
+    AS_ELEMENTS = ("<avm:Spatial.Rotation>-102.98</avm:Spatial.Rotation>"
+                   "<avm:Spatial.CoordsystemProjection>TAN</avm:Spatial.CoordsystemProjection>")
+
+    def test_single_values_written_as_attributes(self):
+        text = ('<rdf:Description avm:Spatial.Equinox="J2000"\n   avm:Spatial.Rotation="-102.98"\n'
+                '   avm:Spatial.CoordsystemProjection="TAN"\n   avm:Spatial.Quality="Full">' + self.ELEMENTS % "")
+        tags = S.avm_from(text)
+        self.assertEqual(tags["Rotation"], ["-102.98"])
+        self.assertEqual(tags["CoordsystemProjection"], ["TAN"])
+        self.assertEqual(tags["ReferenceValue"], ["159.2126", "-58.6200"])
+        self.assertEqual(tags, S.avm_from(self.ELEMENTS % self.AS_ELEMENTS))
+
+    def test_the_element_is_read_before_an_attribute(self):
+        text = '<rdf:Description avm:Spatial.Rotation="5">' + self.ELEMENTS % self.AS_ELEMENTS
+        self.assertEqual(S.avm_from(text)["Rotation"], ["-102.98"])
+
+    def test_a_list_in_one_attribute(self):
+        tags = S.avm_from("<rdf:Description avm:Spatial.Scale='-8.3e-06, 8.3e-06' avm:Spatial.ReferencePixel=\"10;20\"/>")
+        self.assertEqual(tags["Scale"], ["-8.3e-06", "8.3e-06"])
+        self.assertEqual(tags["ReferencePixel"], ["10", "20"])
+
+    def test_sky_mapping_from_attribute_form(self):
+        text = '<rdf:Description avm:Spatial.Rotation="-102.98" avm:Spatial.CoordsystemProjection="TAN">' + self.ELEMENTS % ""
+        wcs = S.Wcs(S.avm_from(text))
+        # The reference pixel (1-based, from the bottom-left) is the reference position.
+        ra, dec = wcs.to_sky(7299.61 - 1, 8441 - 4191.47)
+        self.assertAlmostEqual(ra, 159.2126, places=6)
+        self.assertAlmostEqual(dec, -58.6200, places=6)
+        x, y = wcs.to_pixel(*wcs.to_sky(1234.5, 6789.25))
+        self.assertAlmostEqual(x, 1234.5, places=4)
+        self.assertAlmostEqual(y, 6789.25, places=4)
+
+    def test_nothing_there(self):
+        self.assertEqual(S.avm_from("<x/>"), {})
+
+
 class Separation(unittest.TestCase):
     def test_across_ra_zero(self):
         self.assertAlmostEqual(S.separation(359.9, 0, 0.1, 0), 0.2, places=6)

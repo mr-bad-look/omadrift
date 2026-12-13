@@ -4,8 +4,13 @@ depth effect.
 
     star_depths.py fetch <image.tif> <stars.csv> [--mag 19]
     star_depths.py check <stars.csv> <plain pyramid .dzi>
-    star_depths.py planes <image.tif> <gaia.csv> <detected.csv> <out-prefix>
+    star_depths.py planes <image.tif> <gaia.csv> <detected.csv> <out-prefix> [--report <stars.csv>]
     star_depths.py dust <detected.csv> <width> <height> <out.pgm>
+
+What is particular to one image (its subject's distance where the image
+doesn't say, the lines its spikes lie on, tuning) comes from
+images/<name>.json (image_settings.py), found by the name its files go by
+(<name>-gaia.csv, the planes prefix) or given as --settings <name or file>.
 
 `fetch` reads where the image sits on the sky from its AVM metadata (the
 Spatial.* tags astronomy outreach images carry), asks ESA's Gaia archive for
@@ -57,7 +62,13 @@ import time
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import image_settings  # noqa: E402
+
 TAP = "https://gea.esac.esa.int/tap-server/tap"
+# Tuning (image_settings.DETECT): the built-in values, unless the image's
+# settings give its own.
+T = dict(image_settings.DETECT)
 
 
 # ---------- Where the image sits on the sky ----------
@@ -78,16 +89,29 @@ def image_xmp(image):
         return ""
 
 
-def avm_tags(image):
-    """The AVM Spatial.* values from the image's XMP, as lists of strings."""
-    text = image_xmp(image)
+def avm_from(text):
+    """The AVM Spatial.* values in XMP text, as lists of strings. XMP may
+    write a single value either as an element or as an attribute of the
+    description (avm:Spatial.Rotation="..."); both are read, the element
+    first."""
     tags = {}
     for name in ("ReferenceValue", "ReferenceDimension", "ReferencePixel", "CDMatrix", "Scale", "Rotation", "CoordsystemProjection"):
         m = re.search(r"<avm:Spatial\.%s>(.*?)</avm:Spatial\.%s>" % (name, name), text, re.S)
         if m:
             items = re.findall(r"<rdf:li>([^<]*)</rdf:li>", m.group(1))
             tags[name] = items or [m.group(1).strip()]
+            continue
+        m = re.search(r"""\bavm:Spatial\.%s\s*=\s*(?:"([^"]*)"|'([^']*)')""" % name, text)
+        if m:
+            value = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
+            # A list written into one attribute: separated by commas, semicolons or spaces.
+            tags[name] = [v for v in re.split(r"[;,\s]+", value) if v] or [value]
     return tags
+
+
+def avm_tags(image):
+    """The AVM Spatial.* values from the image's XMP, as lists of strings."""
+    return avm_from(image_xmp(image))
 
 
 class Wcs:
@@ -260,14 +284,18 @@ def check(stars_csv, dzi):
     top = math.ceil(math.log2(width))   # the full-resolution level (the image is wider than tall here)
     tiles = dzi[:-len(".dzi")] + "_files/%d" % top
     # Mid-bright stars: the brightest are saturated flat discs in this image,
-    # the faintest drown in nebula.
-    rows = [r for r in csv.DictReader(open(stars_csv)) if 12 <= float(r["gmag"]) <= 16]
+    # the faintest drown in nebula. Which magnitudes those are, how wide a
+    # window shows such a star whole and how near counts as on it can be
+    # set per image (check_mags, check_half, check_within).
+    lo, hi = T["check_mags"]
+    half, within = T["check_half"], T["check_within"]
+    rows = [r for r in csv.DictReader(open(stars_csv)) if lo <= float(r["gmag"]) <= hi]
     rows = rows[::max(1, len(rows) // 400)]
 
     def score(dx, dy):
         offsets, hits, tried = [], 0, 0
         for row in rows:
-            win = window(tiles, float(row["x"]) + dx, float(row["y"]) + dy)
+            win = window(tiles, float(row["x"]) + dx, float(row["y"]) + dy, half)
             if win is None:
                 continue
             tried += 1
@@ -279,15 +307,15 @@ def check(stars_csv, dzi):
                 near = min(((i - n // 2) ** 2 + (j - n // 2) ** 2, i - n // 2, j - n // 2)
                            for j in range(n) for i in range(n) if win[j][i] >= peak * 0.95)
                 offsets.append((near[1], near[2]))
-                hits += abs(near[1]) <= 2 and abs(near[2]) <= 2
+                hits += abs(near[1]) <= within and abs(near[2]) <= within
         return tried, offsets, hits
 
     tried, offsets, hits = score(0, 0)
     ctried, coffsets, chits = score(40, -40)   # the control: positions deliberately off
     mx = sorted(o[0] for o in offsets)[len(offsets) // 2] if offsets else 0
     my = sorted(o[1] for o in offsets)[len(offsets) // 2] if offsets else 0
-    print(f"{tried} stars of G 12-16 looked at, {len(offsets)} on a clear peak: {hits} of those "
-          f"({100 * hits / max(1, len(offsets)):.0f}%) within 2 px of where Gaia puts them, median miss ({mx:+d}, {my:+d}) px. "
+    print(f"{tried} stars of G {lo:g}-{hi:g} looked at, {len(offsets)} on a clear peak: {hits} of those "
+          f"({100 * hits / max(1, len(offsets)):.0f}%) within {within:g} px of where Gaia puts them, median miss ({mx:+d}, {my:+d}) px. "
           f"Control, 57 px off: {chits} of {len(coffsets)} ({100 * chits / max(1, len(coffsets)):.0f}%).")
 
 
@@ -326,7 +354,13 @@ def anchor_from(text):
     return value if in_parsecs else value / LY_PER_PC
 
 
-def anchor_pc(image):
+def anchor_pc(image, settings=None):
+    """The nebula's distance in parsecs: the image's settings' distance_ly
+    where they give one (many images carry no avm:Distance), else the
+    image's own."""
+    given = (settings or {}).get("distance_ly")
+    if given is not None:
+        return given / LY_PER_PC
     return anchor_from(image_xmp(image))
 
 
@@ -378,6 +412,8 @@ def own_rays(st):
     rays = st.get("rays") or []
     if not rays:
         return []
+    if T["footprint"] == "settled":
+        return [(a, length) for a, length in rays]    # settle() has seen to them
     median = sorted(length for _, length in rays)[len(rays) // 2]
     crossed = st.get("crossed") or ()
     return [(a, length) for a, length in rays if a % 180 not in crossed and length <= 3 * median]
@@ -417,12 +453,126 @@ class SpikeLines:
         return out
 
 
+def through(lines, st, reach, share=0.6):
+    """Whose spike (lines: a SpikeLines) passes within `reach` of this star,
+    along any line, while still bright: within the first `share` of its
+    length (measured to where it is all but gone). The other star's id(),
+    or None."""
+    span = int(math.ceil(reach / lines.slack))
+    for (phi, k), spikes in lines.lines.items():
+        c, s = math.cos(math.radians(phi)), math.sin(math.radians(phi))
+        across = -st["x"] * s + st["y"] * c
+        if abs(k - round(across / lines.slack)) > span:
+            continue
+        along = st["x"] * c + st["y"] * s
+        for a0, length, sign, who in spikes:
+            if who != id(st) and 0 < (along - a0) * sign <= share * length:
+                return who
+    return None
+
+
+def settle(stars, near):
+    """For "footprint": "settled" (broad star images with long spikes): which
+    of the stars given a plane can be lifted cleanly. A star stays put,
+    whatever its distance, if the image's settings list it (keep_still: one
+    that was looked at and did not lift cleanly), if its halo was too large
+    to measure or is larger
+    than max_radius, if a spike of its runs farther than max_spike, if the
+    sky around it is too uneven to put back (max_rough), if another star's
+    spike runs through it, if its halo runs into that of another star with a
+    halo, or if one of its spikes runs through such a star. Those that still
+    move get a spike mask along every spike line, each at least spike_floor
+    times the radius, and none longer than twice the star's median: one
+    measured longer has run along something else. Returns how many stayed,
+    by reason."""
+    why = {}
+
+    def stay(st, reason, other=None):
+        st["plane"] = None
+        st["why"] = reason
+        st["by"] = other
+        why[reason] = why.get(reason, 0) + 1
+
+    # A halo measured beside a brighter neighbour comes out too small: the
+    # neighbour's light passes for sky. The saturated core is not fooled, and
+    # a halo is at least core_halo times as wide as it.
+    for st in stars:
+        if st["core"] > 0:
+            st["radius"] = max(st["radius"], T["core_halo"] * st["core"])
+    # Spikes that count: those of stars with a halo of some size. A small
+    # star's "spike" is as often a larger neighbour's that it sits on.
+    lines = SpikeLines([st for st in stars if st["core"] > 0 and st["radius"] >= T["spike_star"]])
+    by_id = {id(st): st for st in stars}
+    for st in stars:
+        st["band"] = st["plane"]
+        if not st["plane"]:
+            continue
+        longest = max((length for _, length in st["rays"]), default=0)
+        if any(math.hypot(st["x"] - x, st["y"] - y) <= max(10.0, 0.5 * st["radius"]) for x, y in T["keep_still"]):
+            stay(st, "listed")
+        elif not st["settled"] or (T["max_radius"] and st["radius"] > T["max_radius"]):
+            stay(st, "too_large")
+        elif T["max_spike"] and longest > T["max_spike"]:
+            stay(st, "spikes_too_long")
+        elif T["max_rough"] and st["rough"] > T["max_rough"]:
+            stay(st, "uneven_sky")
+        elif through(lines, st, 0.8 * st["radius"]):
+            stay(st, "under_a_spike", by_id[through(lines, st, 0.8 * st["radius"])])
+    widest = max((st["radius"] for st in stars if st["core"] > 0), default=0)
+    changed = True
+    while changed:
+        changed = False
+        for st in stars:
+            if not st["plane"]:
+                continue
+            reason = by = None
+            reach = max((length for _, length in st["rays"]), default=0)
+            for d2, other in near(st["x"], st["y"], max(st["radius"], reach) + widest):
+                if other is st or other["core"] <= 0 or other["plane"] == st["plane"]:
+                    continue
+                # Faint stars travel with it or are cut back out; one moving
+                # in step with it is no trouble; nor is the smallest kind of
+                # saturated star, hardly more than a dot.
+                if other["radius"] < T["spike_star"]:
+                    continue
+                # Halos touching at their faint edges is fine; this star's
+                # reaching well into the other's is not.
+                if math.sqrt(d2) < st["radius"] + 0.8 * other["radius"]:
+                    reason, by = "tangled", other
+                    break
+                for a, length in st["rays"]:
+                    if on_ray(other["x"] - st["x"], other["y"] - st["y"], a, 0.7 * length, 10, 0.6 * other["radius"]):
+                        reason, by = "spike_over_a_star", other
+                        break
+                if reason:
+                    break
+            if reason:
+                stay(st, reason, by)
+                changed = True
+    for st in stars:
+        if not st["plane"]:
+            continue
+        measured = dict(st["rays"])
+        lengths = sorted(measured.values())
+        cap = 2 * lengths[len(lengths) // 2] if lengths else 0
+        rays = []
+        for line in SPIKE_ANGLES:
+            for a in (line, line + 180):
+                length = max(min(measured.get(a, 0), cap), T["spike_floor"] * st["radius"])
+                if length > st["radius"]:
+                    rays.append((a, length))
+        st["rays"] = rays
+    return why
+
+
 def spike_rays(st):
     """A moving star's spike masks: (angle, length, width) in full-size
     pixels, a quarter longer than measured and a little more, and wide enough
     for the spike's soft edges; saturated stars (peaks of 150 and more above
     the sky at half size) have wider spikes."""
     width = 10 if st.get("peak", 0) >= 150 else 8
+    if T["footprint"] == "settled":
+        return [(a, length * 1.15 + 10, width) for a, length in own_rays(st)]
     return [(a, length * 1.25 + 10, width) for a, length in own_rays(st)]
 
 
@@ -440,6 +590,8 @@ def clear_rays(st):
     Only those: a direction not measured is often one where another star's
     spike crosses, and clearing it would cut that spike."""
     width = 10 if st.get("peak", 0) >= 150 else 8
+    if T["footprint"] == "settled":
+        return spike_rays(st)       # measured to their faint ends: nothing beyond to clear
     return [(a, 1.6 * length + 20, width) for a, length in own_rays(st)]
 
 
@@ -544,17 +696,37 @@ def claim(st, g, s):
         st["rate"] = s
 
 
-def planes(image, gaia_csv, detected_csv, prefix):
+def write_report(stars, path):
+    """Every star Gaia gave a rate, for looking over: where it is, its size,
+    its rate, the band it moves in or why it stays put."""
+    with open(path + ".tmp", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["x", "y", "gmag", "rate", "radius", "longest_spike", "rough", "plane", "stays_because", "near_x", "near_y"])
+        for st in stars:
+            if "rate" not in st:
+                continue
+            by = st.get("by")
+            w.writerow([st["x"], st["y"], st["g"], round(st["rate"], 4), st["radius"],
+                        max((length for _, length in own_rays(st)), default=0), st["rough"], st["plane"] or "",
+                        "" if st["plane"] else st.get("why") or ("slow" if band(st["rate"]) is None else "tangled"),
+                        by["x"] if by else "", by["y"] if by else ""])
+    os.replace(path + ".tmp", path)
+
+
+def planes(image, gaia_csv, detected_csv, prefix, settings=None, report=None):
     """Which detected stars move, in which plane, and their footprints."""
     wcs = Wcs(avm_tags(image))
-    anchor = anchor_pc(image)
+    anchor = anchor_pc(image, settings)
     # Detected stars, by grid, for matching and for neighbours.
     stars, cell, grid = [], 64, {}
     for r in csv.DictReader(open(detected_csv)):
         if r["star"] != "1":
             continue
         st = {"x": float(r["x"]), "y": float(r["y"]), "peak": float(r["peak"]), "radius": float(r["radius"]),
-              "rays": json.loads(r["rays"]) if r["rays"] else [], "plane": None, "g": 99.0}
+              "rays": json.loads(r["rays"]) if r["rays"] else [], "plane": None, "g": 99.0,
+              # What "footprint": "settled" adds: the saturated core's radius (0 for a star without a
+              # halo), whether its halo could be measured, and how uneven the sky around it is.
+              "core": float(r.get("core") or 0), "settled": r.get("settled", "1") != "0", "rough": float(r.get("rough") or 0)}
         stars.append(st)
         grid.setdefault((int(st["x"] // cell), int(st["y"] // cell)), []).append(st)
 
@@ -579,7 +751,7 @@ def planes(image, gaia_csv, detected_csv, prefix):
             x, y, g = float(row["x"]), float(row["y"]), float(row["gmag"])
         except ValueError:
             continue
-        best = min(near(x, y, 3.0), default=None, key=lambda t: t[0])
+        best = min(near(x, y, T["match_radius"]), default=None, key=lambda t: t[0])
         if best is None:
             unmatched += bool(s)
             continue
@@ -588,9 +760,14 @@ def planes(image, gaia_csv, detected_csv, prefix):
 
     # A star tangled with a comparably bright neighbour, their halos
     # overlapping, stays: lifting one out leaves half of the other behind.
-    tangled = 0
+    tangled, kept_still = 0, {}
+    if T["footprint"] == "settled":
+        for st in stars:
+            st["rays"] = [tuple(ray) for ray in st["rays"]]
+        kept_still = settle(stars, near)
+        tangled = kept_still.get("tangled", 0)
     for st in stars:
-        if not st["plane"]:
+        if not st["plane"] or T["footprint"] == "settled":
             continue
         for d2, other in near(st["x"], st["y"], st["radius"] + 40):
             if other is st or other["plane"] == st["plane"] or other["peak"] < 0.5 * st["peak"]:
@@ -623,24 +800,101 @@ def planes(image, gaia_csv, detected_csv, prefix):
     def circle_shape(x, y, r, colour):
         shapes.append((y - r - 1, y + r + 1, f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="{colour}"/>'))
 
+    settled = T["footprint"] == "settled"
+    # For "settled", every mask is drawn `soften` pixels larger all round,
+    # and make-layers fades it out over that margin: a mask's edge then
+    # shows neither in the sky a star leaves nor around the star as it goes.
+    soften = T["soften"] if settled else 0
+
+    def taper_shape(st, rays, colour):
+        """Spikes as wedges: as wide as a third of the halo at the star,
+        narrowing to the stroke width at the spike's end, and from there to
+        a point a third of its length further on, over which the mask thins
+        out: a spike has no end, only a tail too faint to follow. A bright
+        star's spikes are broad where they leave its halo."""
+        x, y = st["x"], st["y"]
+        d, ys = [], [y]
+        for a, length, width in rays:
+            c, sn = math.cos(math.radians(a)), math.sin(math.radians(a))
+            h0, h1 = max(width, 0.3 * st["radius"]) / 2 + soften, width / 2 + soften / 2
+            tx, ty = x + length * c, y + length * sn
+            tail = length * T["spike_tail"]
+            px, py = x + tail * c, y + tail * sn
+            d.append(f"M{x - h0 * sn:.1f},{y + h0 * c:.1f}L{tx - h1 * sn:.1f},{ty + h1 * c:.1f}L{px:.1f},{py:.1f}"
+                     f"L{tx + h1 * sn:.1f},{ty - h1 * c:.1f}L{x + h0 * sn:.1f},{y - h0 * c:.1f}Z")
+            ys.append(py)
+        reach = max(rays[0][2], 0.3 * st["radius"]) + soften
+        shapes.append((min(ys) - reach, max(ys) + reach, f'<path d="{" ".join(d)}" fill="{colour}"/>'))
+
+    if settled:
+        # Under everything: every star that stays, in the green channel,
+        # with the spikes of those large enough to have any.
+        # make-layers' smooth fill leaves them out of the sky it carries
+        # into a hole.
+        for st in stars:
+            if not st["plane"]:
+                circle_shape(st["x"], st["y"], st["radius"], "#00ff00")
+                if st["core"] > 0 and st["radius"] >= T["spike_star"] and st["rays"]:
+                    rays_shape(st["x"], st["y"], [(a, length, 12) for a, length in st["rays"]], "#00ff00")
+    # For "settled": the fainter stars around a moving star. One inside its
+    # halo, or on one of its spikes, rides along, whole: the star's light
+    # there is too bright or too narrow to tell from the neighbour's, and cut
+    # out it would keep a piece of halo or spike where the star had been.
+    # One at the halo's faint edge, or just touching a spike or on its tail,
+    # is cut out and stays. (Stars with halos of their own are no
+    # neighbours of a moving star: settle() left such a star where it was.)
+    # The cuts are drawn apart from the masks, in <prefix>-cuts-NN.svg:
+    # make-layers takes from under a cut only what the moving star's halo is
+    # around it.
+    cuts, riding, cut = [], set(), {}
+    for st in movers:
+        if not settled:
+            break
+        wedges = spike_rays(st)
+        radius = st["radius"]
+        reach = max([radius] + [length * T["spike_tail"] for _, length, _ in wedges]) + 60
+        st["riders"] = []
+        for d2, other in near(st["x"], st["y"], reach):
+            if other is st or other["plane"]:
+                continue
+            d = math.sqrt(d2)
+            dx, dy = other["x"] - st["x"], other["y"] - st["y"]
+            small = other["radius"] < T["spike_star"]
+            if d <= radius or (small and any(on_ray(dx, dy, a, length, width + 2 * soften, 0) for a, length, width in wedges)):
+                st["riders"].append(other)
+                riding.add(id(other))
+            elif d < radius + soften + other["radius"] or any(
+                    on_ray(dx, dy, a, length * T["spike_tail"], width + 2 * soften, other["radius"]) for a, length, width in wedges):
+                cut[id(other)] = other
+    for other in cut.values():
+        if id(other) not in riding:
+            size = max(3.0, other["radius"])
+            cuts.append((other["y"] - size - 1, other["y"] + size + 1,
+                         f'<circle cx="{other["x"]:.1f}" cy="{other["y"]:.1f}" r="{size:.1f}" fill="#fff"/>'))
     # Under everything: the base cleared along each moving star's spikes.
     for st in movers:
         rays = clear_rays(st)
-        if rays:
+        if rays and not settled:
             rays_shape(st["x"], st["y"], rays, f"#{CLEAR_ONLY:02x}0000")
     for name, label, *_ in PLANES:
         colour = f"#{label:02x}0000"
         for st in (m for m in movers if m["plane"] == name):
-            circle_shape(st["x"], st["y"], st["radius"], colour)
+            circle_shape(st["x"], st["y"], st["radius"] + soften, colour)
             # The spikes go with their star, all of each one measured.
             rays = spike_rays(st)
-            if rays:
+            if rays and settled:
+                taper_shape(st, rays, colour)
+            elif rays:
                 rays_shape(st["x"], st["y"], rays, colour)
+            for other in st.get("riders", ()):
+                circle_shape(other["x"], other["y"], other["radius"] + soften, colour)
     # Neighbours that stay put are cut back out of a moving star's halo, so
     # a cluster doesn't travel with its brightest member, and out of its
     # spikes' masks.
     carved = 0
     for st in movers:
+        if settled:
+            break
         for d2, other in near(st["x"], st["y"], st["radius"] + 40):
             if other is st or other["plane"]:
                 continue
@@ -660,10 +914,17 @@ def planes(image, gaia_csv, detected_csv, prefix):
                         circle_shape(other["x"], other["y"], max(3.0, other["radius"]), "#000")
                         carved += 1
                 t += 64
+    carved += len(cuts)
+    if settled:
+        write_bands(cuts, wcs.width, wcs.height, prefix + "-cuts")
     bands = write_bands(shapes, wcs.width, wcs.height, prefix + "-planes")
     info = {"anchor_pc": round(anchor, 1), "min_rate": MIN_RATE, "max_rate": MAX_RATE, "detected": len(stars), "gaia_matched": matched,
             "gaia_unseen": unmatched, "gaia_uncertain": uncertain, "neighbours_kept_still": carved, "tangled_kept_still": tangled, "spikes_on_others_lines": crossed,
             "svg_bands": bands, "planes": []}
+    if kept_still:
+        info["kept_still"] = dict(sorted(kept_still.items()))
+    if settled:
+        info["riding_along"] = len(riding)
     for name, label, lo, hi in PLANES:
         rs = sorted(m["rate"] for m in movers if m["plane"] == name)
         info["planes"].append({"name": name, "label": label, "stars": len(rs),
@@ -672,17 +933,66 @@ def planes(image, gaia_csv, detected_csv, prefix):
         json.dump(info, f, indent=2)
         f.write("\n")
     os.replace(prefix + "-depth.json.tmp", prefix + "-depth.json")
+    if report:
+        write_report(stars, report)
     print(json.dumps(info))
 
 
+def configure(settings):
+    """Take an image's particulars from its settings (image_settings.py):
+    the lines its spikes lie on. Whatever it leaves out stays as built in."""
+    global SPIKE_ANGLES, T
+    if settings.get("spike_angles"):
+        SPIKE_ANGLES = tuple(settings["spike_angles"])
+    T = image_settings.tuning(settings)
+
+
+def settings_from(argv, guess):
+    """The image's settings: the file or name after --settings (taken out of
+    argv), else images/<name>.json for the name `guess`, the one its files
+    go by; {} where there is none."""
+    if "--settings" in argv:
+        i = argv.index("--settings")
+        if i + 1 >= len(argv):
+            raise ValueError("--settings needs a name or a file")
+        chosen = argv[i + 1]
+        del argv[i:i + 2]
+        return image_settings.load(chosen)
+    return image_settings.load(guess)
+
+
 def main(argv):
+    argv = list(argv)
+    # The image's name, as its files carry it: <name>-gaia.csv, or the prefix
+    # planes writes to.
+    guess = None
+    if len(argv) >= 4 and argv[1] == "fetch":
+        guess = image_settings.name_from(argv[3], "-gaia.csv")
+    elif len(argv) >= 4 and argv[1] == "check":
+        guess = image_settings.name_from(argv[2], "-gaia.csv")
+    elif len(argv) >= 6 and argv[1] == "planes":
+        guess = image_settings.name_from(argv[5], "")
+    try:
+        settings = settings_from(argv, guess)
+    except (OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    configure(settings)
+    report = None
+    if "--report" in argv:
+        i = argv.index("--report")
+        if i + 1 >= len(argv):
+            print("--report needs a file", file=sys.stderr)
+            return 2
+        report = argv[i + 1]
+        del argv[i:i + 2]
     if len(argv) >= 4 and argv[1] == "fetch":
         mag = float(argv[argv.index("--mag") + 1]) if "--mag" in argv else 19
         return fetch(argv[2], argv[3], mag) or 0
     elif len(argv) == 4 and argv[1] == "check":
         check(argv[2], argv[3])
     elif len(argv) == 6 and argv[1] == "planes":
-        planes(argv[2], argv[3], argv[4], argv[5])
+        planes(argv[2], argv[3], argv[4], argv[5], settings, report)
     elif len(argv) == 6 and argv[1] == "dust":
         dust(argv[2], int(argv[3]), int(argv[4]), argv[5])
     else:
