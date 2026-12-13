@@ -448,4 +448,139 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.deepStrictEqual(D.imageList(null), [])
 }
 
+// One picture across several screens.
+{
+  const near = (a, b, why) => assert.ok(Math.abs(a - b) < 1e-6, `${why || ""}: ${a} vs ${b}`)
+  const two = ["eDP-1", "DP-1"]
+  // Who is in: every screen without a picture of its own, and never just one.
+  assert.deepStrictEqual(D.spanMembers({ show: "photo", photo: "a" }, two), [], "span is off unless asked for")
+  assert.deepStrictEqual(D.spanMembers({ span: true, show: "photo", photo: "a" }, two), two)
+  assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { speed: 4, zoom: 1 } } }, two), two, "a speed of its own is not a picture of its own")
+  assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { photo: "b" } } }, two), [], "one left is none")
+  assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { show: "glow" } } }, ["eDP-1", "DP-1", "DP-2"]), ["eDP-1", "DP-2"])
+  assert.deepStrictEqual(D.spanMembers({ span: true }, ["eDP-1"]), [])
+  assert.deepStrictEqual(D.spanMembers({ span: true, screens: ["DP-1"], elsewhere: "photo" }, two), [], "earlier settings: the screen left to a still has a picture of its own")
+  assert.deepStrictEqual(D.spanMembers({ span: true, screens: ["DP-1"] }, two), [], "earlier settings: the other screen was left to the wallpaper")
+  assert.deepStrictEqual(D.spanMembers(null, two), [])
+
+  // Defaults: nothing known about sizes, the compositor's arrangement as it is.
+  const laptop = { name: "eDP-1", x: 0, y: 0, width: 1440, height: 960 }
+  const desk = { name: "DP-1", x: 1440, y: 0, width: 1920, height: 1080 }
+  assert.deepStrictEqual(D.wallDefaults([laptop, desk]), { "eDP-1": { x: 0, y: 0, scale: 1 }, "DP-1": { x: 1440, y: 0, scale: 1 } })
+  assert.deepStrictEqual(D.wallDefaults([]), {})
+  assert.deepStrictEqual(D.wallDefaults(null), {})
+  assert.deepStrictEqual(D.wallDefaults([laptop, { name: "", x: 0, y: 0, width: 5, height: 5 }, { name: "bad", x: 0, y: 0, width: 0, height: 5 }]), { "eDP-1": { x: 0, y: 0, scale: 1 } })
+
+  // Sizes known: the first is the measure, the other is scaled to it and
+  // still touches. 0.2 mm a pixel against 0.25: a quarter larger.
+  {
+    const d = D.wallDefaults([Object.assign({ mm: 0.2 }, laptop), Object.assign({ mm: 0.25 }, desk)])
+    assert.deepStrictEqual(d["eDP-1"], { x: 0, y: 0, scale: 1 })
+    assert.deepStrictEqual(d["DP-1"], { x: 1440, y: 0, scale: 1.25 }, "tops level stay level")
+  }
+  // Bottoms level stay level; centred stays centred; between, in proportion.
+  {
+    const at = y => D.wallDefaults([Object.assign({ mm: 0.2 }, laptop), Object.assign({ mm: 0.25 }, desk, { y })])["DP-1"]
+    assert.deepStrictEqual(at(-120), { x: 1440, y: 960 - 1350, scale: 1.25 }, "bottoms level")
+    assert.deepStrictEqual(at(-60), { x: 1440, y: (960 - 1350) / 2, scale: 1.25 }, "centred")
+    near(at(-30).y, (960 - 1350) / 4, "a quarter of the way")
+  }
+  // To the left and above; and the same size on the shared edge keeps the centres' offset.
+  {
+    const left = D.wallDefaults([Object.assign({ mm: 0.2 }, laptop), { name: "DP-2", x: -1920, y: 0, width: 1920, height: 1080, mm: 0.1 }])["DP-2"]
+    assert.deepStrictEqual(left, { x: -960, y: 0, scale: 0.5 })
+    const above = D.wallDefaults([laptop, { name: "DP-3", x: 0, y: -960, width: 1440, height: 960 }])["DP-3"]
+    assert.deepStrictEqual(above, { x: 0, y: -960, scale: 1 })
+    const beside = D.wallDefaults([Object.assign({ mm: 0.2 }, laptop), { name: "DP-4", x: 1440, y: 100, width: 1280, height: 960, mm: 0.4 }])["DP-4"]
+    assert.deepStrictEqual(beside, { x: 1440, y: 480 + 100 * 1.5 - 960, scale: 2 })
+  }
+  // A screen that doesn't say its size has scale 1, whatever the others say;
+  // the measure is the first that does. One touching nothing stays put.
+  {
+    const d = D.wallDefaults([laptop, Object.assign({ mm: 0.25 }, desk), { name: "far", x: 9000, y: 50, width: 800, height: 600, mm: 0.5 }])
+    assert.deepStrictEqual(d["DP-1"], { x: 1440, y: 0, scale: 1 }, "the measure")
+    assert.deepStrictEqual(d["eDP-1"], { x: 0, y: 0, scale: 1 })
+    assert.deepStrictEqual(d["far"], { x: 9000, y: 50, scale: 2 })
+    assert.strictEqual(D.wallDefaults([Object.assign({ mm: 0.01 }, laptop), Object.assign({ mm: 1 }, desk)])["DP-1"].scale, 4, "never past the limits")
+  }
+  // A chain: the third touches only the second.
+  {
+    const d = D.wallDefaults([Object.assign({ mm: 0.2 }, laptop), Object.assign({ mm: 0.25 }, desk), { name: "DP-5", x: 3360, y: 0, width: 1000, height: 1080, mm: 0.25 }])
+    assert.deepStrictEqual(d["DP-5"], { x: 1440 + 1920 * 1.25, y: 0, scale: 1.25 })
+  }
+  assert.strictEqual(D.wallSide(laptop, { name: "c", x: 1440, y: 960, width: 10, height: 10 }), "", "corners that only meet")
+
+  // The wall: defaults, with what was arranged by hand laid over.
+  {
+    const config = { span: true, show: "photo", photo: "a", wall: { "DP-1": { x: 1500, scale: 1.1 }, gone: { x: 1 }, "eDP-1": { scale: "big", y: null } } }
+    const w = D.wall(config, [laptop, desk])
+    assert.deepStrictEqual(w.members, two)
+    assert.deepStrictEqual(w.rects["eDP-1"], { x: 0, y: 0, width: 1440, height: 960, scale: 1, member: true, adjusted: false })
+    near(w.rects["DP-1"].width, 2112); near(w.rects["DP-1"].height, 1188)
+    assert.deepStrictEqual([w.rects["DP-1"].x, w.rects["DP-1"].y, w.rects["DP-1"].scale, w.rects["DP-1"].adjusted], [1500, 0, 1.1, true])
+    near(w.bounds.x, 0); near(w.bounds.y, 0); near(w.bounds.width, 3612); near(w.bounds.height, 1188)
+    const alone = D.wall({ span: true, monitors: { "DP-1": { show: "drift" } } }, [laptop, desk])
+    assert.deepStrictEqual([alone.members, alone.bounds, alone.rects["DP-1"].member], [[], null, false])
+    assert.strictEqual(D.wall({ wall: { "DP-1": { scale: 99 } } }, [laptop, desk]).rects["DP-1"].scale, 4)
+    // Only the members make the bounds.
+    const three = D.wall({ span: true, monitors: { "DP-1": { photo: "b" } } }, [laptop, desk, { name: "DP-2", x: 3360, y: 0, width: 1000, height: 500 }])
+    assert.deepStrictEqual(three.members, ["eDP-1", "DP-2"])
+    assert.deepStrictEqual(three.bounds, { x: 0, y: 0, width: 4360, height: 960 })
+  }
+
+  // Changing it.
+  {
+    const a = D.withWall({ span: true }, "DP-1", { x: 10.004, y: -3.337, scale: 1.23456 })
+    assert.deepStrictEqual(a, { span: true, wall: { "DP-1": { x: 10, y: -3.34, scale: 1.2346 } } })
+    assert.deepStrictEqual(D.withWall(a, "DP-1", { scale: 9 }).wall["DP-1"], { x: 10, y: -3.34, scale: 4 })
+    assert.deepStrictEqual(D.withWall(a, "DP-1", null), { span: true })
+    const b = D.withWall(a, "", { "eDP-1": { x: 0, y: 0, scale: 1 }, "DP-1": { x: 20 } })
+    assert.deepStrictEqual(b.wall, { "DP-1": { x: 20, y: -3.34, scale: 1.2346 }, "eDP-1": { x: 0, y: 0, scale: 1 } })
+    assert.deepStrictEqual(D.withWall(b, "", null), { span: true })
+    assert.deepStrictEqual(a.wall["DP-1"].x, 10, "the settings given are left as they were")
+    assert.deepStrictEqual(D.withWall({ span: true }, "DP-1", { x: "left" }), { span: true })
+  }
+
+  // A resize keeps the centre; a drag comes to rest against a neighbour.
+  {
+    const r = { x: 100, y: 50, width: 1000, height: 500, scale: 1 }
+    assert.deepStrictEqual(D.wallResized(r, 1.2), { x: 0, y: 0, scale: 1.2 })
+    assert.deepStrictEqual(D.wallResized(r, 0.01), { x: 475, y: 237.5, scale: 0.25 })
+    const rects = { a: { x: 0, y: 0, width: 1440, height: 960 }, b: { x: 2000, y: 300, width: 1920, height: 1080 } }
+    assert.deepStrictEqual(D.wallSnap(rects, "b", 1447, 6, 10), { x: 1440, y: 0 }, "against its right edge, tops level")
+    assert.deepStrictEqual(D.wallSnap(rects, "b", 1447, -113, 10), { x: 1440, y: -120 }, "bottoms level")
+    assert.deepStrictEqual(D.wallSnap(rects, "b", 1447, -55, 10), { x: 1440, y: -60 }, "centred")
+    assert.deepStrictEqual(D.wallSnap(rects, "b", 1500, 40, 10), { x: 1500, y: 40 }, "out of reach it stays")
+    assert.deepStrictEqual(D.wallSnap(rects, "b", -1915, 3, 10), { x: -1920, y: 0 }, "against its left edge")
+    assert.deepStrictEqual(D.wallSnap(rects, "b", 1447, 6, 0), { x: 1447, y: 6 }, "no reach, no snap")
+  }
+
+  // The picture: over the members' bounds, and each screen's share of it.
+  {
+    const w = D.wall({ span: true, wall: { "DP-1": { x: 1440, y: -100, scale: 1.25 } } }, [laptop, desk])
+    const b = w.bounds                                   // 0,-100 3840 x 1350
+    assert.deepStrictEqual(b, { x: 0, y: -100, width: 3840, height: 1350 })
+    const p = D.wallPicture(b, 3840, 2400, false)         // filled: as wide as the bounds, taller
+    assert.deepStrictEqual(p, { x: 0, y: -100 + (1350 - 2400) / 2, width: 3840, height: 2400 })
+    const whole = D.wallPicture(b, 2400, 2400, true)      // whole: as tall as the bounds, centred
+    assert.deepStrictEqual(whole, { x: (3840 - 1350) / 2, y: -100, width: 1350, height: 1350 })
+    const onLaptop = D.spanPicture(b, w.rects["eDP-1"], 3840, 2400, false)
+    assert.deepStrictEqual(onLaptop, { x: 0, y: -625, width: 3840, height: 2400 })
+    const onDesk = D.spanPicture(b, w.rects["DP-1"], 3840, 2400, false)
+    assert.deepStrictEqual(onDesk, { x: -1152, y: -420, width: 3072, height: 1920 })
+    // The same point of the picture on both sides of the seam: the laptop's
+    // right edge at wall y 400 is the desk screen's left edge there.
+    const share = (r, x, y) => [(x - r.x) / r.width, (y - r.y) / r.height]
+    const left = share(onLaptop, 1440, 400), right = share(onDesk, 0, (400 + 100) / 1.25)
+    near(left[0], right[0], "seam x"); near(left[1], right[1], "seam y")
+    // The box the picture fills, as a screen sees it: laying the picture
+    // over it to fill it gives the same rectangle.
+    const box = D.spanBox(b, w.rects["DP-1"])
+    assert.deepStrictEqual(box, { x: -1152, y: 0, width: 3072, height: 1080 })
+    const s = Math.max(box.width / 3840, box.height / 2400)
+    near(box.x + (box.width - 3840 * s) / 2, onDesk.x); near(box.y + (box.height - 2400 * s) / 2, onDesk.y)
+    near(3840 * s, onDesk.width)
+  }
+}
+
 console.log("drift: ok")

@@ -472,8 +472,214 @@ function mixed(config, connected, key) {
   return false
 }
 
+// ---------- One picture across several screens ----------
+//
+// With "span" on, the screens that follow the shared choice (those with no
+// picture of their own under "monitors") show one picture between them. Each
+// screen has a rectangle on a shared wall, and shows the part of the picture
+// under it:
+//   { "span": true, "wall": { "DP-1": { "x": 1452, "y": -30, "scale": 1.18 } } }
+// The wall is measured in the logical pixels of a screen at scale 1; a
+// screen's rectangle is x, y, and its logical size times its scale. "wall"
+// holds only what was arranged by hand; the rest follows wallDefaults.
+var WALL_SCALE_MIN = 0.25
+var WALL_SCALE_MAX = 4
+// Having any of these of its own, a screen shows its own picture.
+var OWN_PICTURE = ["show", "image", "source", "photo"]
+
+function finite(v) { return typeof v === "number" && isFinite(v) }
+function wallScale(v) { return Math.round(Math.max(WALL_SCALE_MIN, Math.min(WALL_SCALE_MAX, v)) * 10000) / 10000 }
+function wallPlace(v) { return Math.round(v * 100) / 100 }
+// Screens as { name, x, y, width, height, mm }: the compositor's arrangement
+// in logical pixels, and the millimetres one logical pixel measures (0 or
+// absent when the screen doesn't say how large it is).
+function wallScreens(screens) {
+  return (Array.isArray(screens) ? screens : []).filter(function(s) {
+    return s && typeof s.name === "string" && s.name !== "" && finite(s.x) && finite(s.y) && s.width > 0 && s.height > 0
+  })
+}
+
+// The screens one picture spans: with "span" on, the connected ones without a
+// picture of their own, in the order connected. Fewer than two is none.
+function spanMembers(config, connected) {
+  var c = record(config), all = Array.isArray(connected) ? connected : []
+  if (c.span !== true) return []
+  var monitors = record(migrated(c, all).monitors)
+  var members = all.filter(function(name) {
+    var own = record(monitors[name])
+    for (var i = 0; i < OWN_PICTURE.length; i++) if (own[OWN_PICTURE[i]] !== undefined) return false
+    return true
+  })
+  return members.length > 1 ? members : []
+}
+
+// Which side of screen p screen q sits against in the compositor's
+// arrangement ("left", "right", "above", "below"), or "" when they share no
+// edge. Corners that only meet don't count.
+function wallSide(p, q) {
+  var near = 1.5
+  var tall = Math.min(p.y + p.height, q.y + q.height) - Math.max(p.y, q.y)
+  var wide = Math.min(p.x + p.width, q.x + q.width) - Math.max(p.x, q.x)
+  if (tall > near && Math.abs(q.x - (p.x + p.width)) <= near) return "right"
+  if (tall > near && Math.abs(q.x + q.width - p.x) <= near) return "left"
+  if (wide > near && Math.abs(q.y - (p.y + p.height)) <= near) return "below"
+  if (wide > near && Math.abs(q.y + q.height - p.y) <= near) return "above"
+  return ""
+}
+// Where a neighbour starts along the edge it shares, once both have their
+// wall sizes: tops level stay level, bottoms level stay level, centred stays
+// centred, and between those in proportion. p0, pLen and q0, qLen are the two
+// screens along the edge as the compositor has them; P0, PLen and QLen the
+// same on the wall.
+function wallAlong(p0, pLen, P0, PLen, q0, qLen, QLen) {
+  var slack = pLen - qLen
+  if (Math.abs(slack) >= 1) {
+    var share = (q0 - p0) / slack
+    if (share >= -1 && share <= 2) return P0 + share * (PLen - QLen)
+  }
+  // The same length, or well off to one side: the centres keep their offset,
+  // at the mean of the two scales.
+  var offset = (q0 + qLen / 2) - (p0 + pLen / 2)
+  return P0 + PLen / 2 + offset * (PLen / pLen + QLen / qLen) / 2 - QLen / 2
+}
+
+// Where each screen sits on the wall before anything is arranged by hand:
+// { name: { x, y, scale } }. The first screen that says how large it is has
+// scale 1 and stays where the compositor has it; every other screen that says
+// so is scaled to match it, millimetre for millimetre, and one that doesn't
+// has scale 1. Screens that touch in the compositor's arrangement still touch
+// (worked outward from the first one); a screen touching none of those keeps
+// the compositor's position.
+function wallDefaults(screens) {
+  var list = wallScreens(screens), out = {}
+  if (list.length === 0) return out
+  function known(s) { return s.mm > 0 && isFinite(s.mm) }
+  var first = list[0]
+  for (var i = 0; i < list.length; i++) if (known(list[i])) { first = list[i]; break }
+  function scaleOf(s) { return known(first) && known(s) ? wallScale(s.mm / first.mm) : 1 }
+  out[first.name] = { x: wallPlace(first.x), y: wallPlace(first.y), scale: 1 }
+  var queue = [first]
+  while (queue.length > 0) {
+    var p = queue.shift(), P = out[p.name]
+    var PW = p.width * P.scale, PH = p.height * P.scale
+    for (var j = 0; j < list.length; j++) {
+      var q = list[j]
+      if (out[q.name]) continue
+      var side = wallSide(p, q)
+      if (side === "") continue
+      var scale = scaleOf(q), QW = q.width * scale, QH = q.height * scale, x, y
+      if (side === "right" || side === "left") {
+        x = side === "right" ? P.x + PW : P.x - QW
+        y = wallAlong(p.y, p.height, P.y, PH, q.y, q.height, QH)
+      } else {
+        y = side === "below" ? P.y + PH : P.y - QH
+        x = wallAlong(p.x, p.width, P.x, PW, q.x, q.width, QW)
+      }
+      out[q.name] = { x: wallPlace(x), y: wallPlace(y), scale: scale }
+      queue.push(q)
+    }
+  }
+  for (var k = 0; k < list.length; k++) {
+    var s = list[k]
+    if (!out[s.name]) out[s.name] = { x: wallPlace(s.x), y: wallPlace(s.y), scale: scaleOf(s) }
+  }
+  return out
+}
+
+// The wall as the settings and the screens make it:
+//   members  the screens one picture spans (spanMembers)
+//   rects    for every screen { x, y, width, height, scale, member, adjusted }
+//   bounds   the box around the members' rectangles, which the picture
+//            fills; null without members
+function wall(config, screens) {
+  var list = wallScreens(screens), defaults = wallDefaults(list), saved = record(record(config).wall)
+  var members = spanMembers(config, list.map(function(s) { return s.name }))
+  var rects = {}, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i], d = defaults[s.name], own = record(saved[s.name])
+    var scale = own.scale > 0 && finite(own.scale) ? wallScale(own.scale) : d.scale
+    var r = { x: finite(own.x) ? own.x : d.x, y: finite(own.y) ? own.y : d.y,
+              width: s.width * scale, height: s.height * scale, scale: scale,
+              member: members.indexOf(s.name) >= 0,
+              adjusted: finite(own.x) || finite(own.y) || (own.scale > 0 && finite(own.scale)) }
+    rects[s.name] = r
+    if (!r.member) continue
+    x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y)
+    x1 = Math.max(x1, r.x + r.width); y1 = Math.max(y1, r.y + r.height)
+  }
+  return { members: members, rects: rects,
+           bounds: members.length > 0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null }
+}
+
+// The settings with a screen's place on the wall changed: patch holds any of
+// x, y and scale, and null takes the screen's entry away. With no screen
+// named, patch is a whole layout ({ name: { x, y, scale } }), and null takes
+// every entry away: back to wallDefaults.
+function withWall(config, name, patch) {
+  var out = Object.assign({}, record(config)), walls = {}, before = record(out.wall)
+  for (var k in before) walls[k] = Object.assign({}, record(before[k]))
+  function put(screen, change) {
+    if (change === null || change === undefined) { delete walls[screen]; return }
+    var entry = walls[screen] || {}
+    if (finite(change.x)) entry.x = wallPlace(change.x)
+    if (finite(change.y)) entry.y = wallPlace(change.y)
+    if (change.scale > 0 && finite(change.scale)) entry.scale = wallScale(change.scale)
+    if (Object.keys(entry).length > 0) walls[screen] = entry
+  }
+  if (name) put(name, patch)
+  else if (patch === null || patch === undefined) walls = {}
+  else for (var n in record(patch)) put(n, patch[n])
+  if (Object.keys(walls).length > 0) out.wall = walls
+  else delete out.wall
+  return out
+}
+
+// A screen's rectangle at another scale, its centre where it was: { x, y, scale }.
+function wallResized(rect, scale) {
+  var next = wallScale(scale)
+  return { x: wallPlace(rect.x + rect.width * (1 - next / rect.scale) / 2),
+           y: wallPlace(rect.y + rect.height * (1 - next / rect.scale) / 2), scale: next }
+}
+
+// Where a dragged screen comes to rest: at (x, y), or, within `reach` of it,
+// with an edge against a neighbour's or level with one. rects is the wall's
+// (every screen's rectangle), name the screen being moved.
+function wallSnap(rects, name, x, y, reach) {
+  var me = rects[name], bestX = reach, bestY = reach, outX = x, outY = y
+  if (!me) return { x: x, y: y }
+  function tryX(v) { if (Math.abs(v - x) < bestX) { bestX = Math.abs(v - x); outX = v } }
+  function tryY(v) { if (Math.abs(v - y) < bestY) { bestY = Math.abs(v - y); outY = v } }
+  for (var other in rects) {
+    if (other === name) continue
+    var o = rects[other]
+    tryX(o.x + o.width); tryX(o.x - me.width); tryX(o.x); tryX(o.x + o.width - me.width)
+    tryY(o.y + o.height); tryY(o.y - me.height); tryY(o.y); tryY(o.y + o.height - me.height)
+    tryY(o.y + (o.height - me.height) / 2)
+  }
+  return { x: wallPlace(outX), y: wallPlace(outY) }
+}
+
+// Where a picture pw by ph falls on the wall: filling the bounds and centred,
+// its overflow lost, or, shown whole, as large as fits inside them.
+function wallPicture(bounds, pw, ph, whole) {
+  var s = whole ? Math.min(bounds.width / pw, bounds.height / ph) : Math.max(bounds.width / pw, bounds.height / ph)
+  return { x: bounds.x + (bounds.width - pw * s) / 2, y: bounds.y + (bounds.height - ph * s) / 2,
+           width: pw * s, height: ph * s }
+}
+// A rectangle on the wall as one screen sees it, in that screen's logical
+// pixels from its top-left corner.
+function wallToScreen(rect, r) {
+  return { x: (r.x - rect.x) / rect.scale, y: (r.y - rect.y) / rect.scale,
+           width: r.width / rect.scale, height: r.height / rect.scale }
+}
+// The spanned picture as one screen sees it, and the box it fills (the
+// bounds): a picture laid over the box to fill it, or whole, is the same thing.
+function spanPicture(bounds, rect, pw, ph, whole) { return wallToScreen(rect, wallPicture(bounds, pw, ph, whole)) }
+function spanBox(bounds, rect) { return wallToScreen(rect, bounds) }
+
 if (typeof module !== "undefined") {
-  module.exports = { imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
+  module.exports = { spanMembers: spanMembers, wallDefaults: wallDefaults, wall: wall, withWall: withWall, wallResized: wallResized, wallSnap: wallSnap, wallPicture: wallPicture, spanPicture: spanPicture, spanBox: spanBox, wallSide: wallSide,
+                     imageList: imageList, screenPlan: screenPlan, migrated: migrated, withSettings: withSettings, mixed: mixed, perScreen: perScreen, SHOWS: SHOWS, SCREEN_KEYS: SCREEN_KEYS, DEFAULT_IMAGE: DEFAULT_IMAGE,
                      driftScreens: driftScreens, photoList: photoList, reloadKey: reloadKey, parseDzi: parseDzi, maxLevel: maxLevel, levelFor: levelFor, levelSize: levelSize, contentAt: contentAt,
                      axis: axis, axisAt: axisAt, period: period, ROUNDING: ROUNDING, sway: sway, SWAY_PERIOD: SWAY_PERIOD,
                      frame: frame, frameTime: frameTime, redrawRate: redrawRate, frameSkip: frameSkip, pacingBin: pacingBin, STEP_PX: STEP_PX, MIN_FPS: MIN_FPS, ease: ease, rampToward: rampToward, EASE_SECONDS: EASE_SECONDS, dolly: dolly, DOLLY_PERIOD: DOLLY_PERIOD, DOLLY_AMOUNT: DOLLY_AMOUNT, LOOP_PX: LOOP_PX, fastest: fastest,
