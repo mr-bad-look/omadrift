@@ -202,9 +202,12 @@ Item {
     // Every member shows the shared image, so any of them knows it.
     var first = root.sceneNamed(wall.members[0])
     if (!first || !first.info) return null
+    var shared = Drift.screenPlan(config, "", root.screenNames)
+    // The depth as a screen takes it (see a scene's `depth`).
+    var depth = shared.depth === undefined ? 1 : !(shared.depth > 0) ? 0 : shared.depth > 4 ? 1.5 : Number(shared.depth)
     var plan = Drift.spanDrift({ info: first.info, content: first.content, maxZoom: first.maxZoom,
-                                 topRate: first.topRate, reliefRate: first.reliefRate },
-                               Drift.screenPlan(config, "", root.screenNames).zoom, wall, root.spanScreens)
+                                 topRate: first.topRate, reliefRate: first.reliefRate, depth: depth },
+                               shared.zoom, wall, root.spanScreens)
     // The image it is a plan of: a screen follows it only while it shows that one.
     if (plan) plan.source = first.source
     return plan
@@ -292,6 +295,47 @@ Item {
   Timer { id: spanRest; interval: 2200; onTriggered: { root.spanAdvance(Date.now()); root.saveSpanClock() } }
   Timer { interval: 60000; running: root.spanMoving; repeat: true; onTriggered: root.saveSpanClock() }
 
+  // The graphics memory of a window that has gone (a drift given up for a
+  // still, Omadrift switched off) is not given back at once: measured on
+  // Intel's driver, well over a gigabyte stays with the shell until it next
+  // draws a new window of any kind, which on a desktop at rest may be a long
+  // while. So one is drawn: a few pixels in a corner, all but clear, for a
+  // moment once the going is over, and once more a little later (the first
+  // can come before everything has been let go).
+  function tidySoon() { tidyLeft = 2; tidy.interval = 3000; tidy.restart() }
+  property bool tidying: false
+  property int tidyLeft: 0
+  Timer { id: tidy; onTriggered: { root.tidyLeft -= 1; root.tidying = true; tidyOver.restart() } }
+  Timer {
+    id: tidyOver
+    interval: 1500
+    onTriggered: { root.tidying = false; if (root.tidyLeft > 0) { tidy.interval = 8000; tidy.restart() } }
+  }
+  Variants {
+    model: root.tidying && Quickshell.screens.length > 0 ? [Quickshell.screens[0]] : []
+
+    PanelWindow {
+      required property var modelData
+      screen: modelData
+      anchors { top: true; left: true }
+      implicitWidth: 8
+      implicitHeight: 8
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      WlrLayershell.namespace: "omadrift-tidy"
+      WlrLayershell.layer: WlrLayer.Background
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      mask: Region {}
+      // Drawn, a few frames' worth: a window that never draws frees nothing.
+      Rectangle {
+        anchors.fill: parent
+        color: "black"
+        opacity: 0.01
+        NumberAnimation on opacity { from: 0.01; to: 0.02; duration: 1200; running: true }
+      }
+    }
+  }
+
   // Held still: for now (drift pause, until the shell restarts) or for good
   // ("paused": true in the settings).
   property bool paused: false
@@ -303,7 +347,14 @@ Item {
   // over their pictures (WallGuide). Both are the picker's to set and clear.
   property bool arranging: false
   property bool guide: false
-  onArrangingChanged: if (!arranging) guide = false
+  onArrangingChanged: {
+    if (arranging) { dropDraft.stop(); return }
+    guide = false
+    dropDraft.restart()
+  }
+  // The picker takes its trial back itself once the saved arrangement is in;
+  // should it not get to (closed, reloaded), it is dropped here.
+  Timer { id: dropDraft; interval: 2500; onTriggered: if (!root.arranging) root.wallDraft = null }
 
   // The stock video wallpaper (OWE), if there is one, keeps decoding under
   // the drift where nobody can see it. Pause it while a drift panel shows,
@@ -317,7 +368,7 @@ Item {
   // leaves it. The picker watches it: a compositor may hand the keyboard
   // elsewhere at that moment, and the picker then takes it back.
   property int windowChanges: 0
-  readonly property bool hidingStock: switchedOn && shownPanels > 0
+  readonly property bool hidingStock: switchedOn && shownPanels + shownStills > 0
     && shownPanels + shownStills >= Quickshell.screens.length
   readonly property string videoMarker: home + "/.local/state/omadrift-owe-paused"
   function syncVideo() {
@@ -804,8 +855,10 @@ Item {
       Variants {
         id: driftPanels
         // (A screen sharing the image with others waits for the plan they share.)
-        model: (scene.wantsDrift || scene.driftStays) && scene.info && root.clocksLoaded && root.ruleSet && root.present
-          && (!scene.spansDrift || scene.spanned !== null || scene.driftShown) ? [scene.modelData] : []
+        readonly property bool wanted: (scene.wantsDrift || scene.driftStays) && scene.info && root.clocksLoaded && root.ruleSet && root.present
+          && (!scene.spansDrift || scene.spanned !== null || scene.driftShown)
+        model: wanted ? [scene.modelData] : []
+        onWantedChanged: if (!wanted) root.tidySoon()
 
         PanelWindow {
           id: panel
@@ -1293,7 +1346,9 @@ Item {
       // The still's window.
       Variants {
         id: stillPanels
-        model: (scene.wantsStill || scene.stillStays) && root.ruleSet && root.present ? [scene.modelData] : []
+        readonly property bool wanted: (scene.wantsStill || scene.stillStays) && root.ruleSet && root.present
+        model: wanted ? [scene.modelData] : []
+        onWantedChanged: if (!wanted) root.tidySoon()
 
         PanelWindow {
           id: still

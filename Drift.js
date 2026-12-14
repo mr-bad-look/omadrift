@@ -591,10 +591,9 @@ function spanMembers(config, connected) {
 
 // The settings with spanning switched on or off. Switched on, no screen
 // keeps a picture of its own, so every screen is one of those sharing the
-// picture; nor a speed, zoom, depth or quality of its own, which the screens
-// sharing a picture have in common. A black level of its own it keeps: that
-// is still each screen's.
-var SPAN_SHARED = ["speed", "zoom", "depth", "quality"]
+// picture. Its other settings stay: a speed, zoom, depth or quality of its
+// own is passed over while it shares a drifting image (the shared ones hold),
+// and is its own again when spanning is switched off.
 function withSpan(config, connected, on) {
   var next = migrated(config, connected), out = {}, monitors = {}
   for (var k in next) if (k !== "monitors") out[k] = next[k]
@@ -602,7 +601,7 @@ function withSpan(config, connected, on) {
   var before = record(next.monitors)
   for (var name in before) {
     var own = Object.assign({}, record(before[name]))
-    if (on === true) OWN_PICTURE.concat(SPAN_SHARED).forEach(function(key) { delete own[key] })
+    if (on === true) OWN_PICTURE.forEach(function(key) { delete own[key] })
     if (Object.keys(own).length > 0) monitors[name] = own
   }
   if (Object.keys(monitors).length > 0) out.monitors = monitors
@@ -687,6 +686,12 @@ function wallDefaults(screens) {
 //   rects    for every screen { x, y, width, height, scale, member, adjusted }
 //   bounds   the box around the members' rectangles, which the picture
 //            fills; null without members
+// A saved place on the wall, or the default: a number too large to be a
+// place (the sums go wrong long before the largest a file can hold) is none.
+var WALL_FAR = 1e6
+function wallCoord(value, fallback) {
+  return finite(value) && Math.abs(value) <= WALL_FAR ? value : fallback
+}
 function wall(config, screens) {
   var list = wallScreens(screens), defaults = wallDefaults(list), saved = record(record(config).wall)
   var members = spanMembers(config, list.map(function(s) { return s.name }))
@@ -694,10 +699,10 @@ function wall(config, screens) {
   for (var i = 0; i < list.length; i++) {
     var s = list[i], d = defaults[s.name], own = record(saved[s.name])
     var scale = own.scale > 0 && finite(own.scale) ? wallScale(own.scale) : d.scale
-    var r = { x: finite(own.x) ? own.x : d.x, y: finite(own.y) ? own.y : d.y,
+    var r = { x: wallCoord(own.x, d.x), y: wallCoord(own.y, d.y),
               width: s.width * scale, height: s.height * scale, scale: scale,
               member: members.indexOf(s.name) >= 0,
-              adjusted: finite(own.x) || finite(own.y) || (own.scale > 0 && finite(own.scale)) }
+              adjusted: wallCoord(own.x, null) !== null || wallCoord(own.y, null) !== null || (own.scale > 0 && finite(own.scale)) }
     rects[s.name] = r
     if (!r.member) continue
     x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y)
@@ -804,7 +809,8 @@ var SPAN_UPSCALE = 1.03
 //   image    { info, content, maxZoom }: the .dzi's fields, the part of the
 //            image the view may cover, the finest zoom whose tiles are here;
 //            and { topRate, reliefRate }, the nearest plane's rate and the
-//            relief's where the image has depth layers (else 0)
+//            relief's where the image has depth layers (else 0); and
+//            { depth }, the depth setting, where it is past DEPTH_MOST
 //   zoom     the zoom asked for
 //   wall     Drift.wall's answer
 //   screens  [{ name, dpr, width, height }], sizes in logical pixels
@@ -828,6 +834,7 @@ var SPAN_UPSCALE = 1.03
 //                   level, or how many of them cover it).
 function spanDrift(image, zoom, wall, screens) {
   var info = image ? image.info : null
+  var deepest = Math.max(DEPTH_MOST, image && image.depth > 0 ? Number(image.depth) : 0)
   if (!info || !wall || !wall.bounds || !Array.isArray(wall.members)) return null
   var named = {}, list = Array.isArray(screens) ? screens : []
   for (var i = 0; i < list.length; i++) if (list[i] && list[i].width > 0 && list[i].height > 0) named[list[i].name] = list[i]
@@ -867,7 +874,7 @@ function spanDrift(image, zoom, wall, screens) {
     var cx = (boxW / 2 - offX) * unit, cy = (boxH / 2 - offY) * unit
     var far = Math.max(Math.abs(cx), Math.abs(w - cx)), down = Math.max(Math.abs(cy), Math.abs(h - cy))
     var reach = Math.sqrt(far * far + down * down)
-    var margin = spanMargin(reach, DEPTH_MOST * (Number(image.topRate) || 0), DEPTH_MOST * (Number(image.reliefRate) || 0))
+    var margin = spanMargin(reach, deepest * (Number(image.topRate) || 0), deepest * (Number(image.reliefRate) || 0))
     var tile = info.tileSize, across = Math.ceil(w), upright = Math.ceil(h)
     out.screens[name2] = { level: own, unit: unit, scale: scale, offX: offX, offY: offY, width: w, height: h,
                            centreX: cx, centreY: cy, reach: reach, margin: margin,
@@ -884,9 +891,11 @@ function spanDrift(image, zoom, wall, screens) {
 // bring into view: both grow with the distance from the centre they work
 // about, which for a spanned screen is the box's and may be far off. `reach`
 // is that distance, maxFactor the nearest plane's factor, relief the relief's.
-// Never less than a screen on its own keeps. DEPTH_MOST is the strongest
-// depth the picker offers: the plan keeps room for that, so that a change of
-// depth does not change which tiles are in view.
+// Never less than a screen on its own keeps. Up to DEPTH_MOST the plan keeps
+// the same room whatever depth is set, so that a change of depth there does
+// not change which tiles are in view. Past it (the picker's "Deepest") the
+// room is the depth's own: the plan's key then changes with it, and the
+// screens keep their picture while the tiles load, as for a change of zoom.
 var MARGIN = 64
 var DEPTH_MOST = 1.5
 function spanMargin(reach, maxFactor, relief) {

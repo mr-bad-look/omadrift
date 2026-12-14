@@ -37,8 +37,12 @@ larger than the screen, such as STScI's 45680×28406 Gum 31 print TIFF (2.2 GB o
   core with depth on; now 4%, the same as flat.
 - **Nothing drawn underneath.** The window is opaque and says so, so the compositor
   skips the stock wallpaper's layers under it, and a video wallpaper playing there (OWE)
-  is paused while the drift shows (`owe pause`, undone when the drift goes; a pause you
-  made by hand is left alone).
+  is paused while every screen shows the drift or a still (`owe pause`, undone when one
+  goes back to the wallpaper; a pause you made by hand is left alone).
+- **Memory given back.** When a drift's window goes (a still chosen instead, Omadrift
+  switched off), the graphics driver keeps its memory, well over a gigabyte, until the
+  shell next draws a new window. So Omadrift draws one for a moment a few seconds later:
+  eight pixels in a corner, all but clear.
 - **One thing that must not be done.** Qt Quick follows every update of an offscreen
   texture with a second, identical frame. So nothing may be redrawn offscreen per frame:
   a per-frame mask texture, or drawing at half resolution and scaling up, each doubled
@@ -313,7 +317,7 @@ a small panel in the middle of the screen shows the wall, so the screen's own ed
 in view. Drag a screen to move it (it comes to rest against a neighbour's edge or level
 with it; hold Shift to move it freely), and turn the wheel over it to resize it about
 its centre. By keyboard, Tab or a screen's number picks one, the arrows move it one
-wall unit (ten with Shift), `+` and `-` resize it by a thousandth (a hundredth with
+wall unit (ten with Shift), `=` and `-` resize it by a thousandth (a hundredth with
 Shift), and `0` or Reset puts every screen back where it sits by default. Every drift
 holds still while the panel is open, and `g` or Guide draws one pattern over the spanned
 screens' pictures, laid out on the wall: a grid of squares, slanted lines and circles.
@@ -375,7 +379,7 @@ lines up:
 | `blacks` | `0` | deepens the blacks: 0.3 a little, 1 a lot |
 | `monitors` | | per-screen values, by monitor name: any of `show`, `image`, `source`, `photo`, `zoom`, `speed`, `depth`, `blacks`, `quality` |
 | `span` | `false` | one picture, a still or a drifting image, across the screens that share a choice (those with no `show`, `image`, `source` or `photo` of their own under `monitors`), each showing its part. With fewer than two such screens it changes nothing. For a drifting image the shared `zoom`, `speed`, `depth` and `quality` then hold for all of them, whatever `monitors` says; `blacks` stays each screen's own. The soft glow is not spanned |
-| `wall` | | where screens sit on the wall the spanned picture is laid over, by monitor name: `x`, `y` (the top left corner) and `scale` (0.25 to 4). Only screens moved from where they sit by default need an entry; the picker's Arrange writes them |
+| `wall` | | where screens sit on the wall the spanned picture is laid over, by monitor name: `x`, `y` (the top left corner) and `scale` (0.25 to 4). Only screens moved from where they sit by default need an entry; the picker's Arrange, once any screen is moved, writes one for every screen, so that the arrangement holds whichever screen is listed first |
 | `paused` | `false` | hold everything still (as `omarchy-shell omadrift pause`, but kept across restarts) |
 | `pauseVideoWallpaper` | `true` | pause a video wallpaper (OWE) hidden under the drift while it shows |
 | `behindWindows` | `false` | keep drifting under tiled windows too |

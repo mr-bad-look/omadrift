@@ -459,12 +459,13 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
   assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { photo: "b" } } }, two), [], "one left is none")
   assert.deepStrictEqual(D.spanMembers({ span: true, monitors: { "DP-1": { show: "glow" } } }, ["eDP-1", "DP-1", "DP-2"]), ["eDP-1", "DP-2"])
   // Switched on from the picker, every screen shares the picture: none keeps
-  // a picture of its own, nor the settings the sharing screens have in common.
+  // a picture of its own. The rest of what a screen has of its own stays.
   {
     const mixed = { show: "drift", image: "gum31", zoom: 0.5, wall: { "DP-1": { x: 5 } },
                     monitors: { "DP-1": { show: "photo", photo: "b", zoom: 1, blacks: 0.6 }, "DP-2": { image: "cosmic-cliffs", source: "/x.dzi", speed: 4, depth: 0, quality: "full" } } }
     const on = D.withSpan(mixed, two, true)
-    assert.deepStrictEqual(on, { show: "drift", image: "gum31", zoom: 0.5, wall: { "DP-1": { x: 5 } }, span: true, monitors: { "DP-1": { blacks: 0.6 } } })
+    assert.deepStrictEqual(on, { show: "drift", image: "gum31", zoom: 0.5, wall: { "DP-1": { x: 5 } }, span: true,
+                                 monitors: { "DP-1": { zoom: 1, blacks: 0.6 }, "DP-2": { speed: 4, depth: 0, quality: "full" } } })
     assert.deepStrictEqual(D.spanMembers(on, two), two)
     assert.deepStrictEqual(D.spanMembers(on, ["eDP-1", "DP-1", "DP-2"]), ["eDP-1", "DP-1", "DP-2"], "one that is away joins when it is back")
     assert.strictEqual(mixed.monitors["DP-1"].photo, "b", "the settings given are left as they were")
@@ -853,6 +854,14 @@ assert.ok(D.phaseFor("eDP-1") >= 0 && D.phaseFor("eDP-1") < 2 * Math.PI)
     assert.strictEqual(plan.screens.a.margin, D.spanMargin(plan.screens.a.reach, 1.5 * 3.632, 1.5 * 0.012))
     assert.strictEqual(plan.screens.a.margin, 112)
     assert.strictEqual(planFor({}, 0.5).screens.a.margin, 64, "no depth layers: as a screen alone")
+    // Up to the depth the room is kept for, the setting changes nothing; past
+    // it the room grows with it, and the key says so when the tiles change.
+    const withDepth = depth => D.spanDrift(Object.assign({}, deep, { depth }), 0.5, D.wall({ span: true }, flat), screens)
+    assert.strictEqual(D.spanKey(withDepth(1)), D.spanKey(plan))
+    assert.strictEqual(D.spanKey(withDepth(1.5)), D.spanKey(plan))
+    assert.strictEqual(withDepth(2.5).screens.a.margin, D.spanMargin(plan.screens.a.reach, 2.5 * 3.632, 2.5 * 0.012))
+    assert.ok(withDepth(2.5).screens.a.margin > plan.screens.a.margin)
+    assert.notStrictEqual(D.spanKey(withDepth(4)), D.spanKey(plan))
     assert.strictEqual(plan.screens.a.shape, "15.6.4.7.5")
     assert.strictEqual(D.spanKey(plan), "a:15.6.4.7.5,b:14.4.3.4.3")
     assert.strictEqual(D.spanKey(null), "")

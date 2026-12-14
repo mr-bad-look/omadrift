@@ -51,7 +51,7 @@ Item {
     if (service) service.lookForImages()
     target = ""
     zone = 0
-    arranging = false
+    endArrange()
     selectShown(true)
     opened = true
   }
@@ -227,8 +227,14 @@ Item {
     service.tryWall(next)
   }
   function saveTrial() {
-    // Only the screens moved from where they sit by default are written down.
-    if (trial) settings.write(Drift.withWall(settings.fresh(), "", Drift.wallAdjusted(trial, service.wallDefaults())))
+    // With any screen moved from where it sits by default, every screen's
+    // place is written down: the defaults are worked out from the first
+    // screen listed, and so would shift under the others if the screens came
+    // back in another order. With none moved, nothing is.
+    if (trial) {
+      var moved = Object.keys(Drift.wallAdjusted(trial, service.wallDefaults())).length > 0
+      settings.write(Drift.withWall(settings.fresh(), "", moved ? trial : ({})))
+    }
     frameView(false)
   }
   function nudge(dx, dy) {
@@ -274,7 +280,7 @@ Item {
   Timer { id: saveSoon; interval: 350; onTriggered: root.saveTrial() }
   // The saved arrangement has reached the service by now: stop trying.
   Timer { id: stopTrying; interval: 900; onTriggered: if (!root.arranging && root.service) root.service.tryWall(null) }
-  readonly property string arrangeHint: "Drag (Shift: no snap) · wheel or + − resizes · arrows nudge (Shift 10) · Tab screen · g guide · 0 reset · Esc done"
+  readonly property string arrangeHint: "Drag (Shift: no snap) · wheel or = − resizes · arrows nudge (Shift 10) · Tab screen · g guide · 0 reset · Esc done"
 
   // ---------- Pictures ----------
 
@@ -1205,7 +1211,7 @@ END { flush(); printf "%d %.0f %.0f %d", rss + 0, ns, kb, engines }'`
                   // screen is one the choice is for, else what it shows now.
                   readonly property string shownKey: root.keyOf(scene)
                   readonly property var pending: root.browsing && included && root.entry && root.entry.here && root.entry.key !== shownKey ? root.entry : null
-                  readonly property var showing: pending || root.entryOfKey(shownKey) || root.allEntries[0] || null
+                  readonly property var showing: pending || root.entryOfKey(shownKey) || null
                   readonly property var place: root.deskRect(scene)
                   // One of the screens sharing a picture: it shows its part of
                   // the picture laid over the box around all of them (for a
@@ -1289,7 +1295,8 @@ END { flush(); printf "%d %.0f %.0f %d", rss + 0, ns, kb, engines }'`
                     width: Math.max(parent.width, window.u(150))
                     horizontalAlignment: Text.AlignHCenter
                     textFormat: Text.PlainText
-                    text: mini.scene.name + " · " + (settings.on ? (mini.showing ? mini.showing.title : "") : "off")
+                    text: mini.scene.name + " · " + (!settings.on ? "off" : mini.showing ? mini.showing.title
+                      : mini.scene.show === "drift" ? (mini.scene.title || "its own image") : "nothing to show")
                     color: mini.picked || mini.joined ? root.foreground : root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
