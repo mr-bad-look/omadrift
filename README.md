@@ -123,12 +123,16 @@ The same rules, with these differences:
 - Omarchy 4 (written and tested on 4.6, Hyprland 0.57).
 - 500 MB of disk for the standard tiles and the stills, 1.4 GB with full detail.
 - `curl` and `tar` for `setup`, which Omarchy already has.
-- With depth on: about 200 MB of memory in the shell and 450 to 650 MB of GPU memory.
+- With depth on: about 200 MB of memory in the shell and 450 to 650 MB of GPU memory
+  for one screen. Every further screen adds its own: two simulated screens with depth
+  came to about 300 MB and 1.5 GB over the shell without Omadrift, a little more when
+  they share one picture. The picker shows the whole shell's figures as it runs.
 
 Tested on one AMD laptop (Radeon 890M, 2880 × 1920 at 120 Hz) and briefly on Intel Arc.
-Not tested on Nvidia or on other Hyprland setups. The picker and the per-screen choices
-have only been tried with simulated screens, never on two real ones. A drifting image
-across screens the same: two simulated screens at a time, none of them rotated.
+Not tested on Nvidia or on other Hyprland setups. The picker, the per-screen choices and
+a picture across screens have been used on one pair of real screens (that laptop with a
+second panel beside it) and otherwise only with simulated ones: two at a time, none of
+them rotated, never three.
 
 ## What it costs to run
 
@@ -191,8 +195,8 @@ To make the tiles from the original image, or to use another image, see
 
 - **Image:** Gum 31, NASA's Nancy Grace Roman Space Telescope (STScI release 2026-211a).
   Image: NASA, STScI, Caltech/IPAC. Image processing: Joseph DePasquale (STScI), Alyssa
-  Pagan (STScI), Robert Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo (NASA
-  Goddard). The tiles in this project are a modified copy: stars have been cut out,
+  Pagan (STScI), Robert L. Hurt (Caltech/IPAC), Dario Fadda (STScI), Maxime Rizzo
+  (NASA-GSFC). The tiles in this project are a modified copy: stars have been cut out,
   moved and the sky behind them filled in.
 - **Image:** "Cosmic Cliffs" in the Carina Nebula (NIRCam), James Webb Space Telescope.
   Credit: NASA, ESA, CSA, and STScI. It is ESA/Webb's copy
@@ -201,19 +205,42 @@ To make the tiles from the original image, or to use another image, see
   copy in the same way: stars cut out, moved, and the sky behind them filled in.
 - **Stills:** reduced copies of pictures published by NASA, STScI, ESA/Hubble, ESA/Webb
   and the U.S. Air Force. Every one is listed with its credit, its terms and its source
-  page in [photos/CREDITS.md](photos/CREDITS.md), and the picker shows the credit beside
-  the picture. The Hubble and Webb pictures are ESA's copies, used under
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the rest are U.S.
-  government works with no copyright claimed.
-- **Distances:** ESA's Gaia mission (DR3) and Bailer-Jones et al. (2021).
+  page in [photos/CREDITS.md](photos/CREDITS.md), which also travels in the stills'
+  archive, and the picker shows the credit beside the picture. The Hubble and Webb
+  pictures are ESA's copies, used under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the rest were published by
+  NASA, STScI and the U.S. Air Force with no copyright claimed, on the terms listed
+  there.
+- **Distances:** ESA's Gaia mission (DR3) and the Bailer-Jones et al. (2021) distance
+  catalogue, from ESA's Gaia Archive. Credit: ESA, Gaia DPAC. This work has made use of
+  data from the European Space Agency (ESA) mission Gaia
+  (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis
+  Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Gaia data are
+  distributed under [CC BY-NC 3.0 IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/).
+  No catalogue data is redistributed here, but which stars move, and how fast, was
+  worked out from it.
 - **The idea** of moving stars by their catalogued distances comes from astronomers' own
   parallax tools, such as [starfield3d](https://github.com/km6am/starfield3d).
+- **The picker's look** follows the image picker of the [Omarchy](https://omarchy.org)
+  shell, by David Heinemeier Hansson, Ryan Hughes and contributors (MIT): the row of
+  slanted cards is adapted from it (see
+  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)), and the picker is drawn with the
+  shell's own colours and components. Omarchy's picker in turn replaced
+  [skwd-wall](https://github.com/liixini/skwd-wall) by liixini, which has a sliced
+  picker of its own.
+- **Tiles and stills** are cut and resized with [libvips](https://www.libvips.org), in
+  the Deep Zoom layout.
 
-This project is not affiliated with or endorsed by NASA, STScI, Caltech/IPAC, ESA, CSA,
-the U.S. Air Force or Omarchy, and none of the people who appear in the photographs endorse
-it.
+This project is not affiliated with, sponsored by or endorsed by NASA, ESA, CSA, STScI,
+AURA, Caltech/IPAC, JPL-Caltech, the Space Science Institute, the Gaia DPAC, the U.S. Air
+Force, the U.S. Department of Defense (Department of War), the U.S. National Archives or
+Omarchy, nor by any person or institution named in a credit or appearing in a
+photograph. The appearance of U.S. Department of War (DoW) visual information does not
+imply or constitute DoW endorsement.
 
 ## Licence
 
-Code: MIT, see [LICENSE](LICENSE). The images the tiles are made from, the stills and the
-star catalogue data are not covered by it and keep their own terms, above.
+Code: MIT, see [LICENSE](LICENSE). The images the tiles are made from and the stills are
+not covered by it and keep their own terms, above. The star layers in the tiles were
+sorted using Gaia data, which is licensed for non-commercial use: treat the tile
+archives as non-commercial too.

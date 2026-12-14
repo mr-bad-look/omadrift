@@ -15,6 +15,11 @@ import "Drift.js" as Drift
 // Under it, every connected screen in miniature, showing what it would look
 // like with the picture in the middle, and the drift's settings.
 //
+// The slanted cards (a parallelogram mask over each picture, and how the row
+// is laid out) are adapted from Omarchy's shell/plugins/image-picker/
+// ImagePicker.qml, Copyright (c) David Heinemeier Hansson, MIT License: see
+// THIRD-PARTY-NOTICES.md.
+//
 // A choice goes to every screen, or to the one picked in the miniatures. A
 // picture paged to is a preview until it is applied (the Apply button under
 // it, Enter, or a click on it); a setting takes effect at once.
@@ -1079,7 +1084,8 @@ END { flush(); printf "%d %.0f %.0f %d", rss + 0, ns, kb, engines }'`
               opacity: 0.85
               font.family: root.fontFamily
               font.pixelSize: Style.font.subtitle
-              elide: Text.ElideMiddle
+              // A credit is shown whole, as its publisher asks: on as many lines as it needs.
+              wrapMode: Text.WordWrap
             }
             // Whether the screens show it: said plainly, with the button that
             // applies it when they do not. The same height either way.

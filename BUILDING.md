@@ -131,7 +131,9 @@ tools/make-photos
 fetches the pictures listed in `photos/sources.json` from their publishers (about 950 MB in
 all), shrinks each to 3840 pixels wide with a smaller copy for the picker, and writes
 `omadrift-photos-2.tar` (97 MB) with its checksum in `tiles/photos.sha256`, and
-`photos/CREDITS.md`. The archive goes in its own release, `photos-2`.
+`photos/CREDITS.md`, a copy of which goes in the archive beside the pictures. The archive
+goes in its own release, `photos-2`. `tools/make-photos --credits` writes
+`photos/CREDITS.md` again from `photos/sources.json` and nothing else.
 
 ## What it costs
 

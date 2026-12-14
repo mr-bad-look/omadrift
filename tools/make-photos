@@ -15,14 +15,55 @@
 # ~/.cache/omadrift/photo-sources) unless it is there already, shrunk to 3840
 # pixels wide, and written with a small copy for the picker into the output
 # folder (default ~/omadrift-release):
-#   omadrift-photos-2.tar    photos/<name>.jpg, photos/thumbs/<name>.jpg and
-#                            photos/index.json
+#   omadrift-photos-2.tar    photos/<name>.jpg, photos/thumbs/<name>.jpg,
+#                            photos/index.json and photos/CREDITS.md
 # with its checksum in tiles/photos.sha256, which `setup` checks a download
 # against, and the credits in photos/CREDITS.md. Commit those two files, then
 # upload the archive to the release.
+#   tools/make-photos --credits     only writes photos/CREDITS.md again
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+# photos/CREDITS.md from photos/sources.json: every still with its credit, its
+# terms, its source page and what was done to it.
+credits() {
+  python3 -I - "$here/photos/sources.json" "$1" <<'PY'
+import json, sys
+photos = json.load(open(sys.argv[1]))["photos"]
+groups = [("roman", "Roman Space Telescope"), ("hubble", "Hubble Space Telescope"), ("webb", "Webb Space Telescope"),
+          ("classic", "Spaceflight"), ("aerospace", "Aerospace")]
+lines = ["# The stills, and whose they are", "",
+         "Omadrift's stills are other people's pictures. Each keeps its publisher's credit,",
+         "which the picker shows beside it. None of them is covered by Omadrift's own licence.", "",
+         "The Hubble and Webb pictures are ESA/Hubble's and ESA/Webb's, used under the Creative",
+         "Commons Attribution 4.0 International licence",
+         "(https://creativecommons.org/licenses/by/4.0/). Every copy here has been changed: made",
+         "smaller where the original was wider than 3840 pixels, cut to a part where noted,",
+         "written again as a JPEG, and its embedded metadata removed.", ""]
+for key, title in groups:
+    rows = [p for p in photos if p["group"] == key]
+    if not rows:
+        continue
+    lines += ["## " + title, ""]
+    for p in rows:
+        size = p.get("size") or [0, 0]
+        width, height = (p["crop"][2], p["crop"][3]) if p.get("crop") else (size[0], size[1])
+        changed = ", ".join((["resized"] if width > 3840 or (p.get("fit") == "whole" and height > 2400) else [])
+                            + (["cropped"] if p.get("crop") else []) + ["re-encoded"])
+        credit = p["credit"].rstrip(".")
+        if p.get("processing"):
+            credit += ". Image processing: " + p["processing"].rstrip(".")
+        lines.append("- **%s.** Credit: %s. %s. [Source](%s) (%s)." % (p["title"], credit, p["licence"], p["page"], changed))
+    lines.append("")
+open(sys.argv[2], "w").write("\n".join(lines))
+PY
+}
+if [[ ${1:-} == --credits ]]; then
+  credits "$here/photos/CREDITS.md"
+  echo "Wrote $here/photos/CREDITS.md"
+  exit 0
+fi
 out=${1:-$HOME/omadrift-release}
 src=${2:-${XDG_CACHE_HOME:-$HOME/.cache}/omadrift/photo-sources}
 asset=omadrift-photos-2.tar
@@ -64,7 +105,7 @@ for p in json.load(open(sys.argv[1]))["photos"]:
     crop = ",".join(str(int(v)) for v in p["crop"]) if p.get("crop") else "-"
     print(p["name"], p["url"], p.get("fit", "fill"), crop, sep="\t")' "$here/photos/sources.json")
 
-python3 -I - "$here/photos/sources.json" "$work/photos/index.json" "$here/photos/CREDITS.md" <<'PY'
+python3 -I - "$here/photos/sources.json" "$work/photos/index.json" <<'PY'
 import json, sys
 photos = json.load(open(sys.argv[1]))["photos"]
 index = []
@@ -78,23 +119,9 @@ for p in photos:
     index.append(entry)
 json.dump({"photos": index}, open(sys.argv[2], "w"), indent=2, ensure_ascii=False)
 
-groups = [("roman", "Roman Space Telescope"), ("hubble", "Hubble Space Telescope"), ("webb", "Webb Space Telescope"),
-          ("classic", "Spaceflight"), ("aerospace", "Aerospace")]
-lines = ["# The stills, and whose they are", "",
-         "Omadrift's stills are other people's pictures, shown as published apart from being",
-         "made smaller (and, where noted, cut to a part). Each keeps its publisher's credit,",
-         "which the picker shows beside it. None of them is covered by Omadrift's own licence.", ""]
-for key, title in groups:
-    rows = [p for p in photos if p["group"] == key]
-    if not rows:
-        continue
-    lines += ["## " + title, ""]
-    for p in rows:
-        changed = "resized" + (", cropped" if p.get("crop") else "")
-        lines.append("- **%s.** Credit: %s. %s. [Source](%s) (%s)." % (p["title"], p["credit"].rstrip("."), p["licence"], p["page"], changed))
-    lines.append("")
-open(sys.argv[3], "w").write("\n".join(lines))
 PY
+credits "$here/photos/CREDITS.md"
+cp "$here/photos/CREDITS.md" "$work/photos/CREDITS.md"
 
 tar -cf "$out/$asset.part" --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$work" photos
 mv "$out/$asset.part" "$out/$asset"

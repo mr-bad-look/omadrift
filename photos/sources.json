@@ -369,7 +369,7 @@
    "title": "Earthrise",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/as08-14-2383",
    "url": "https://images-assets.nasa.gov/image/as08-14-2383/as08-14-2383~orig.jpg",
    "size": [
@@ -388,7 +388,7 @@
    "title": "The Blue Marble",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/as17-148-22727",
    "url": "https://images-assets.nasa.gov/image/as17-148-22727/as17-148-22727~orig.jpg",
    "size": [
@@ -402,7 +402,7 @@
    "title": "Pale Blue Dot",
    "group": "classic",
    "credit": "NASA/JPL-Caltech",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA/JPL image: free to use with credit (JPL image use policy)",
    "page": "https://science.nasa.gov/photojournal/pale-blue-dot-revisited/",
    "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia23/pia23645/PIA23645.tif",
    "size": [
@@ -415,7 +415,7 @@
    "title": "In Saturn's Shadow",
    "group": "classic",
    "credit": "NASA/JPL/Space Science Institute",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA/JPL image: free to use with credit (JPL image use policy)",
    "page": "https://science.nasa.gov/photojournal/in-saturns-shadow/",
    "url": "https://assets.science.nasa.gov/content/dam/science/psd/photojournal/pia/pia08/pia08329/PIA08329.tif",
    "size": [
@@ -429,7 +429,7 @@
    "title": "Untethered spacewalk",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/s84-27017",
    "url": "https://images-assets.nasa.gov/image/s84-27017/s84-27017~orig.jpg",
    "size": [
@@ -448,7 +448,7 @@
    "title": "Spacewalk over New Zealand",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/s116e05983",
    "url": "https://images-assets.nasa.gov/image/s116e05983/s116e05983~orig.jpg",
    "size": [
@@ -461,7 +461,7 @@
    "title": "International Space Station",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/s135e011814",
    "url": "https://images-assets.nasa.gov/image/s135e011814/s135e011814~orig.jpg",
    "size": [
@@ -474,7 +474,7 @@
    "title": "Endeavour at the edge of space",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/iss022e062672",
    "url": "https://images-assets.nasa.gov/image/iss022e062672/iss022e062672~orig.jpg",
    "size": [
@@ -487,7 +487,7 @@
    "title": "Atlantis lifts off",
    "group": "classic",
    "credit": "NASA/Bill Ingalls",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/201107080029HQ",
    "url": "https://images-assets.nasa.gov/image/201107080029HQ/201107080029HQ~orig.tif",
    "size": [
@@ -500,7 +500,7 @@
    "title": "Aurora from the Station",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/iss072e159172",
    "url": "https://images-assets.nasa.gov/image/iss072e159172/iss072e159172~orig.jpg",
    "size": [
@@ -513,7 +513,7 @@
    "title": "City lights from orbit",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/iss073e0685684",
    "url": "https://images-assets.nasa.gov/image/iss073e0685684/iss073e0685684~orig.jpg",
    "size": [
@@ -526,7 +526,7 @@
    "title": "Orbital sunrise",
    "group": "classic",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/iss059e027932",
    "url": "https://images-assets.nasa.gov/image/iss059e027932/iss059e027932~orig.jpg",
    "size": [
@@ -538,7 +538,7 @@
    "name": "sr71b-above-clouds-usaf-1984",
    "title": "SR-71 above the clouds",
    "group": "aerospace",
-   "credit": "U.S. Air Force / Staff Sgt. Michael Haggerty (U.S. National Archives, 6401505)",
+   "credit": "U.S. Air Force / Staff Sgt. Michael Haggerty (U.S. National Archives photo no. 330-CFD-DF-ST-86-09476)",
    "licence": "US Air Force photo, use unrestricted (U.S. National Archives)",
    "page": "https://catalog.archives.gov/id/6401505",
    "url": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DF-ST-86-09476.jpeg",
@@ -551,7 +551,7 @@
    "name": "sr71a-head-on-usaf-1988",
    "title": "SR-71 Blackbird",
    "group": "aerospace",
-   "credit": "U.S. Air Force / Tech. Sgt. Michael Haggerty (U.S. National Archives, 6438050)",
+   "credit": "U.S. Air Force / Tech. Sgt. Michael Haggerty (U.S. National Archives photo no. 330-CFD-DF-ST-89-06288)",
    "licence": "US Air Force photo, use unrestricted (U.S. National Archives)",
    "page": "https://catalog.archives.gov/id/6438050",
    "url": "https://catalog.archives.gov/medialz/stillpix/330-cfd/DF-ST-89-06288.jpeg",
@@ -565,7 +565,7 @@
    "title": "SR-71 and F-16XL",
    "group": "aerospace",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/EC95-43024-2",
    "url": "https://images-assets.nasa.gov/image/EC95-43024-2/EC95-43024-2~orig.jpg",
    "size": [
@@ -578,7 +578,7 @@
    "title": "XB-70 Valkyrie",
    "group": "aerospace",
    "credit": "NASA Photo",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://www.nasa.gov/image-article/level-cruise-flight-mode-xb-70/",
    "url": "https://www.nasa.gov/wp-content/uploads/2015/06/359344main_ECN-2128_full.jpg",
    "size": [
@@ -591,7 +591,7 @@
    "title": "ER-2 at altitude",
    "group": "aerospace",
    "credit": "NASA/Carla Thomas",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/EC97-44304-8",
    "url": "https://images-assets.nasa.gov/image/EC97-44304-8/EC97-44304-8~orig.jpg",
    "size": [
@@ -604,7 +604,7 @@
    "title": "X-59",
    "group": "aerospace",
    "credit": "NASA/Jim Ross",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/AFRC2026-0131-29",
    "url": "https://images-assets.nasa.gov/image/AFRC2026-0131-29/AFRC2026-0131-29~orig.jpg",
    "size": [
@@ -617,7 +617,7 @@
    "title": "Enterprise flies free",
    "group": "aerospace",
    "credit": "NASA",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/EC77-8611",
    "url": "https://images-assets.nasa.gov/image/EC77-8611/EC77-8611~orig.jpg",
    "size": [
@@ -630,7 +630,7 @@
    "title": "Endeavour on the 747",
    "group": "aerospace",
    "credit": "NASA/Jim Ross",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://images.nasa.gov/details/ED12-0317-073",
    "url": "https://images-assets.nasa.gov/image/ED12-0317-073/ED12-0317-073~orig.jpg",
    "size": [
@@ -643,7 +643,7 @@
    "title": "X-15",
    "group": "aerospace",
    "credit": "NASA Photo",
-   "licence": "US government work, not copyrighted; credit requested",
+   "licence": "NASA image: generally not copyrighted (NASA media usage guidelines); credit requested",
    "page": "https://www.nasa.gov/image-article/x-15-ship-3-launched-over-delamar-lake-nv/",
    "url": "https://www.nasa.gov/wp-content/uploads/2015/06/343641main_E-USAF-X-15_full.jpg",
    "size": [
