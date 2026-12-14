@@ -292,6 +292,14 @@ opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key bind
   all, with no Apply (a line above them says so). Choices that can't apply are greyed (Zoom beyond what the tiles or the screen
   allow, Depth without layers, everything when nothing drifts on the screens in
   question), and the line at the bottom says what the choice under the cursor does.
+  Beside Speed and Depth stand the travel times of the setting in use: how long the view
+  takes to cross the image, and the nearest stars the screen. Both are estimates.
+- **What it costs**, at the right above the settings while the picker is open: the
+  shell's memory, the graphics memory it holds and its share of the graphics card's
+  time over the last two seconds. Omadrift runs inside the shell, so these are the whole
+  shell's figures, the bar and other plugins included. The graphics figures are the
+  kernel's per-client counters (`/proc/<pid>/fdinfo`); a driver that keeps none (they
+  were tried with amdgpu only) leaves them out.
 
 With more than one screen there are two more switches. **Span screens** (`s`) shows one
 picture, a still or a drifting image, across all the screens, and the miniatures then

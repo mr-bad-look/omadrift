@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -575,6 +576,56 @@ Item {
     return ""
   }
 
+  // ---------- What it costs ----------
+  //
+  // The shell's memory, the graphics memory it holds and its share of the
+  // graphics card's time, read every two seconds while the picker is open.
+  // Omadrift runs inside the shell, so the figures are the whole shell's: the
+  // bar and its other plugins with it. The graphics figures come from the
+  // kernel's per-client counters (/proc/<pid>/fdinfo, drm-*), which not every
+  // driver keeps: what is missing is left out.
+  readonly property string costScript: `pid=$PPID
+rss=$(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status" 2>/dev/null)
+cat /proc/$pid/fdinfo/* 2>/dev/null | awk -v rss="$rss" '
+function unit(u) { return u == "KiB" ? 1 : u == "MiB" ? 1024 : u == "GiB" ? 1048576 : 1 / 1024 }
+function flush() { if (id != "" && !(id in seen)) { seen[id] = 1; ns += e; kb += (r > 0 ? r : m); if (had) engines = 1 } id = ""; e = 0; r = 0; m = 0; had = 0 }
+/^pos:/ { flush() }
+/^drm-client-id:/ { id = $2 }
+/^drm-engine-[a-z0-9]+:/ { e += $2; had = 1 }
+/^drm-resident-/ { r += $2 * unit($3) }
+/^drm-memory-/ { m += $2 * unit($3) }
+END { flush(); printf "%d %.0f %.0f %d", rss + 0, ns, kb, engines }'`
+  // { memory, graphics, gpu }: megabytes, megabytes (-1 unknown), percent (-1 unknown).
+  property var cost: null
+  readonly property var costLast: ({ ns: -1, at: 0 })
+  function costRead(text) {
+    var f = String(text).trim().split(/\s+/).map(Number), now = Date.now()
+    if (f.length < 4 || !(f[0] > 0)) return
+    var gpu = -1
+    if (f[3] === 1 && costLast.ns >= 0 && now > costLast.at && f[1] >= costLast.ns)
+      gpu = (f[1] - costLast.ns) / ((now - costLast.at) * 1e6) * 100
+    if (f[3] === 1) { costLast.ns = f[1]; costLast.at = now }
+    cost = { memory: f[0] / 1024, graphics: f[2] > 0 ? f[2] / 1024 : -1, gpu: gpu }
+  }
+  function megabytes(mb) { return mb < 1000 ? Math.round(mb) + " MB" : (Math.round(mb / 102.4) / 10) + " GB" }
+  readonly property string costLine: {
+    if (!cost) return ""
+    var parts = ["Shell memory " + megabytes(cost.memory)]
+    if (cost.graphics >= 0) parts.push("graphics memory " + megabytes(cost.graphics))
+    if (cost.gpu >= 0) parts.push("GPU " + Math.round(cost.gpu) + "%")
+    return parts.join(" · ")
+  }
+  Process {
+    id: costProbe
+    command: ["sh", "-c", root.costScript]
+    stdout: StdioCollector { onStreamFinished: root.costRead(text) }
+  }
+  Timer {
+    interval: 2000; repeat: true; running: root.opened; triggeredOnStart: true
+    onRunningChanged: if (!running) { root.costLast.ns = -1; root.cost = null }
+    onTriggered: if (!costProbe.running) costProbe.running = true
+  }
+
   // ---------- Keyboard ----------
   //
   // Zone 0 is the row of pictures; zone -1 the ribbon of categories above
@@ -702,6 +753,8 @@ Item {
     readonly property real sliceH: u(360)
     readonly property real sliceStep: u(65)
     readonly property real skew: u(23)
+    // The same lean on a category's tab, which is far shorter: steeper, to show.
+    readonly property real tabLean: u(11)
 
     // A click of any button on the desktop around the picker closes it.
     // While arranging it is only done with that.
@@ -784,44 +837,67 @@ Item {
         spacing: window.u(12)
 
         // ---------- The categories ----------
-        // A ribbon on a plate of its own, as the caption is: which pictures
-        // the row below holds.
-        Rectangle {
+        // A ribbon of tabs cut as the pictures below are, leaning the same
+        // way, and solid, so that they read over any desktop: which pictures
+        // the row holds.
+        Row {
           id: ribbon
           visible: !root.arranging && root.categories.length > 1
           anchors.horizontalCenter: parent.horizontalCenter
-          width: ribbonRow.width + 2 * window.u(6)
-          height: ribbonRow.height + 2 * window.u(4)
-          color: Util.alpha(Commons.Color.popups.background, 0.82)
-          radius: Style.cornerRadius
+          // Each tab's slant tucks under its neighbour's.
+          spacing: window.u(4) - window.tabLean
 
-          MouseArea { anchors.fill: parent }
+          Repeater {
+            model: root.categories
 
-          Row {
-            id: ribbonRow
-            anchors.centerIn: parent
-            spacing: window.u(4)
+            Item {
+              id: tab
+              required property var modelData
+              readonly property var tip: ({ row: { key: "category" }, option: { tip: root.categoryTip(modelData) } })
+              readonly property bool selected: root.category === modelData.key
+              readonly property bool hasCursor: root.zone === -1 && selected
+              readonly property real lean: window.tabLean
+              width: tabLabel.implicitWidth + 2 * window.u(16) + lean
+              height: window.u(34)
 
-            Repeater {
-              model: root.categories
-
-              Button {
-                id: tab
-                required property var modelData
-                readonly property var tip: ({ row: { key: "category" }, option: { tip: root.categoryTip(modelData) } })
-                text: modelData.label
-                selected: root.category === modelData.key
-                hasCursor: root.zone === -1 && selected
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                fontSize: Style.font.bodySmall
-                horizontalPadding: Style.spacing.md
+              Shape {
+                anchors.fill: parent
+                antialiasing: true
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                  fillColor: tab.selected ? Qt.tint(Commons.Color.popups.background, Util.alpha(Commons.Color.accent, 0.3))
+                    : Commons.Color.popups.background
+                  strokeColor: tab.selected ? Commons.Color.imagePicker.selectedBorder
+                    : tabMouse.containsMouse ? Util.alpha(root.foreground, 0.6) : Commons.Color.imagePicker.unselectedBorder
+                  strokeWidth: tab.selected ? (tab.hasCursor ? 3 : 2) : 1
+                  startX: tab.lean; startY: 0
+                  PathLine { x: tab.width; y: 0 }
+                  PathLine { x: tab.width - tab.lean; y: tab.height }
+                  PathLine { x: 0; y: tab.height }
+                  PathLine { x: tab.lean; y: 0 }
+                }
+              }
+              Text {
+                id: tabLabel
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: tab.modelData.label
+                color: tab.selected || tabMouse.containsMouse ? root.foreground : Util.alpha(root.foreground, 0.78)
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                font.bold: tab.selected
+              }
+              MouseArea {
+                id: tabMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 onClicked: {
                   if (root.zone > 0) root.zone = 0
-                  root.pickCategory(modelData.key)
+                  root.pickCategory(tab.modelData.key)
                 }
-                onHovered: function(inside) {
-                  if (inside) root.hovered = tab.tip
+                onContainsMouseChanged: {
+                  if (containsMouse) root.hovered = tab.tip
                   else if (root.hovered === tab.tip) root.hovered = null
                 }
               }
@@ -1243,13 +1319,28 @@ Item {
 
             // The settings: two columns of rows, each a label and its choices.
             // Unlike a picture, they need no Apply.
-            Text {
+            Item {
               width: parent.width
-              textFormat: Text.PlainText
-              text: "Settings take effect at once, on " + (root.scenes.length < 2 ? "this screen" : root.target === "" ? "every screen" : root.target) + "."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
+              height: settingsNote.height
+              Text {
+                id: settingsNote
+                textFormat: Text.PlainText
+                text: "Settings take effect at once, on " + (root.scenes.length < 2 ? "this screen" : root.target === "" ? "every screen" : root.target) + "."
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+              // What the shell, Omadrift in it, costs right now.
+              Text {
+                anchors { right: parent.right; left: settingsNote.right; leftMargin: window.u(16) }
+                horizontalAlignment: Text.AlignRight
+                textFormat: Text.PlainText
+                text: root.costLine
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideLeft
+              }
             }
             Row {
               id: grid
