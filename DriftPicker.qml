@@ -504,6 +504,41 @@ Item {
     patch[row.key] = option.value
     settings.change(target, patch, screenNames)
   }
+  // How long the view takes to cross the image once at a speed, at the zoom
+  // in use (screens sharing a drifting image: the box they fill between
+  // them), and how long the nearest stars take to cross the screen at a depth
+  // setting, at the speed in use. 0 when there is nothing to say. Estimates.
+  function crossSeconds(speed) {
+    if (!lead || lead.show !== "drift" || !(speed > 0)) return 0
+    var across = lead.spanned ? service.spanPlan : null
+    var travel = across ? across.area.width - across.boxW : lead.area ? lead.area.width - lead.screenW : 0
+    return travel > 0 ? Drift.period(travel, speed, 1) / 2 : 0
+  }
+  function nearestSeconds(depth) {
+    if (!lead || lead.show !== "drift" || !(lead.speed > 0) || !(depth > 0) || !lead.layersAvailable || !(lead.topRate > 0)) return 0
+    var mine = lead.spanned
+    var width = mine && mine.unit > 0 ? mine.width / mine.unit : lead.screenW
+    return width / (lead.speed * (1 + depth * lead.topRate))
+  }
+  function duration(seconds) {
+    if (seconds < 90) return Math.max(1, Math.round(seconds)) + " s"
+    if (seconds < 3600) return Math.round(seconds / 60) + " min"
+    return (Math.round(seconds / 360) / 10) + " h"
+  }
+  // The same for the setting in use, short, to stand beside its row.
+  function note(row) {
+    if (!lead || lead.show !== "drift" || mixed(row.key)) return ""
+    if (row.key === "speed") {
+      var cross = crossSeconds(lead.speed)
+      return cross > 0 ? "across in about " + duration(cross) : ""
+    }
+    if (row.key === "depth") {
+      var near = lead.quality === "light" ? 0 : nearestSeconds(lead.depth)
+      return near > 0 ? "nearest stars cross in " + duration(near) : ""
+    }
+    return ""
+  }
+
   // What a choice comes to, in figures, for the line under the settings.
   function figure(row, option) {
     if (row.key === "category") return ""
@@ -513,11 +548,17 @@ Item {
       return spanOn && wall.members.length < 2 ? "No screens share a picture now: show one on all screens." : ""
     }
     if (!lead || lead.show !== "drift") return "Nothing drifts on " + (target || "these screens") + "."
-    if (row.key === "speed") return option.value === 0 ? "" : option.value + " pixels a second."
+    if (row.key === "speed") {
+      if (option.value === 0) return ""
+      var cross = crossSeconds(option.value)
+      return option.value + " pixels a second" + (cross > 0 ? ": across the image in about " + duration(cross) + "." : ".")
+    }
     if (row.key === "depth") {
       if (option.value === 0) return ""
       if (!lead.layersAvailable) return "This image has no depth layers."
-      return lead.quality === "light" ? "Off while Quality is Light." : ""
+      if (lead.quality === "light") return "Off while Quality is Light."
+      var near = nearestSeconds(option.value)
+      return near > 0 ? "The nearest stars cross the screen in about " + duration(near) + "." : ""
     }
     if (row.key === "zoom") {
       if (option.value > lead.maxZoom) return "Needs the full-detail tiles (setup --full)."
@@ -1275,6 +1316,18 @@ Item {
                             else if (root.hovered && root.hovered.option === modelData) root.hovered = null
                           }
                         }
+                      }
+
+                      // What the setting in use comes to: the travel times.
+                      Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        leftPadding: window.u(4)
+                        textFormat: Text.PlainText
+                        text: root.note(line.row)
+                        visible: text !== ""
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
                       }
                     }
                   }
