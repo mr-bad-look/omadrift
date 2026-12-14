@@ -17,6 +17,10 @@ index="$here/images/index.json"
 photos=omadrift-photos-2.tar
 photos_release=photos-2
 
+# The folder an archive is being unpacked into, cleared away however the run ends.
+unpacking=
+trap 'if [[ -n $unpacking ]]; then rm -rf -- "$unpacking"; fi' EXIT
+
 usage() { sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # One line for each image the plugin knows: name, title, release, archive,
@@ -128,9 +132,12 @@ fetch() {  # fetch <archive name> <release> <free space needed, MB> <checksum fi
   echo "Checksum matches. Unpacking into $share ..."
   # Unpacked aside and moved in, the image's own .dzi last: the drift starts
   # the moment that file is there, and by then every tile is.
-  local aside="$share/.unpack.$$" item folder inner
+  # One folder, by one name: a run that was cut short leaves it behind, and
+  # the next clears it away here (as does this one, however it ends).
+  local aside="$share/.unpack" item folder inner deeper
   rm -rf -- "$aside"
   mkdir "$aside"
+  unpacking=$aside
   tar -xf "$cache/$asset.part" -C "$aside" --no-same-owner --no-same-permissions
   for item in "$aside"/*; do
     [[ -e $item ]] || continue
@@ -139,8 +146,16 @@ fetch() {  # fetch <archive name> <release> <free space needed, MB> <checksum fi
       # finer levels, the stills their new pictures.
       folder=${item##*/}
       for inner in "$item"/*; do
-        if [[ ! -e $share/$folder/${inner##*/} ]]; then mv "$inner" "$share/$folder/"; fi
+        if [[ ! -e $share/$folder/${inner##*/} ]]; then mv "$inner" "$share/$folder/"
+        elif [[ -d $inner ]]; then
+          # A folder inside it likewise (the stills' small copies).
+          for deeper in "$inner"/*; do
+            if [[ -e $deeper && ! -e $share/$folder/${inner##*/}/${deeper##*/} ]]; then mv "$deeper" "$share/$folder/${inner##*/}/"; fi
+          done
+        fi
       done
+      # The credits are replaced with the ones that came with the pictures.
+      if [[ -f $item/CREDITS.md ]]; then cat "$item/CREDITS.md" > "$share/$folder/CREDITS.md"; fi
       # The list of stills is rewritten in place, last, so the running
       # plugin sees it change once every picture it names is there.
       if [[ -f $item/index.json ]]; then cat "$item/index.json" > "$share/$folder/index.json"; fi
@@ -150,6 +165,7 @@ fetch() {  # fetch <archive name> <release> <free space needed, MB> <checksum fi
   done
   if [[ -f $aside/$name.dzi && ! -e $share/$name.dzi ]]; then mv "$aside/$name.dzi" "$share/"; fi
   rm -rf -- "$aside"
+  unpacking=
   rm -f -- "$cache/$asset.part"
 }
 
