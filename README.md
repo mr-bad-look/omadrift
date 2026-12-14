@@ -9,9 +9,13 @@ approximation.
 
 ![A stretch of the Gum 31 nebula as Omadrift shows it](preview.png)
 
-A 90-second walk through the settings, recorded with the earlier menu (no sound):
+The picker: every picture as a card, each screen's preview, and the settings under them.
 
-https://github.com/user-attachments/assets/6f611a39-d730-4af9-a913-f71239ec1d9b
+![The picker open over the drift: a row of picture cards with Gum 31 chosen, a preview of each screen, and the settings for speed, depth, zoom, blacks and quality](docs/screenshots/picker.jpg)
+
+Two screens of different sizes showing one picture between them (Webb's Cosmic Cliffs).
+
+![Two screens side by side, one smaller than the other, with a single image of the Cosmic Cliffs running across both](docs/screenshots/span.jpg)
 
 It is a plugin for the Omarchy shell (Quickshell on Hyprland). It is a personal project,
 shared as it is: no warranty and no promise of support. If it breaks something, that is
