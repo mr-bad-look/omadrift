@@ -337,7 +337,10 @@ Item {
   function selectShown(opening) {
     var scene = targetScenes.length > 0 ? targetScenes[0] : null
     var shown = scene ? entryOfKey(keyOf(scene)) : null
-    if (shown && (opening || indexOfKey(shown.key) < 0)) category = hasCategory(shown.category) ? shown.category : "all"
+    // Opened, the row holds every picture; later, what is shown is found in
+    // its own category if the one in the row hasn't it.
+    if (opening) category = "all"
+    else if (shown && indexOfKey(shown.key) < 0) category = hasCategory(shown.category) ? shown.category : "all"
     var i = shown ? indexOfKey(shown.key) : -1
     if (i >= 0) at = i
     browsing = false

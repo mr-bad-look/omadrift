@@ -264,12 +264,12 @@ the way Omarchy's own picker for themes and backgrounds is, and it stays loaded 
 opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key binding
 (the name is the old menu's, kept so existing bindings work). From the top:
 
-- **The categories**, a ribbon above the pictures: All, Drift (the drifting images and
+- **The categories**, a ribbon of slanted tabs above the pictures: All, Drift (the drifting images and
   the glow of their colours), Space (the Roman, Hubble and Webb stills), Spaceflight and
   Aerospace. The row below holds the pictures of the one chosen. Click one, or press
   PageUp or PageDown from anywhere; Up from the pictures reaches the ribbon, where Left
-  and Right change the category at once and Down goes back. The picker opens on the
-  category of what the screen shows. Which stills go where is decided in one place
+  and Right change the category at once and Down goes back. The picker opens on All,
+  with what the screen shows in the middle. Which stills go where is decided in one place
   (`CATEGORIES` and `GROUP_CATEGORY` in `Drift.js`, by the group each still has in the
   stills' index); a category with no pictures on the machine is left off the ribbon.
 - **The pictures**, as a row of slanted cards: the drifting images (`images/index.json`,
