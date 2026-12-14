@@ -298,8 +298,8 @@ opens at once. `omarchy-shell omadrift.menu toggle` opens it too, for a key bind
   shell's memory, the graphics memory it holds and its share of the graphics card's
   time over the last two seconds. Omadrift runs inside the shell, so these are the whole
   shell's figures, the bar and other plugins included. The graphics figures are the
-  kernel's per-client counters (`/proc/<pid>/fdinfo`); a driver that keeps none (they
-  were tried with amdgpu only) leaves them out.
+  kernel's per-client counters (`/proc/<pid>/fdinfo`), which Intel's and AMD's drivers
+  keep; a driver that keeps none leaves them out.
 
 With more than one screen there are two more switches. **Span screens** (`s`) shows one
 picture, a still or a drifting image, across all the screens, and the miniatures then
